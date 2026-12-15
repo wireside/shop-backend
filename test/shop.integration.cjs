@@ -12,20 +12,7 @@ const { hashPassword } = require('../dist/admin-auth/password.js');
 const { postgresConfig } = require('../dist/database/postgres-config.js');
 const { redisOptions } = require('../dist/catalog/redis-config.js');
 
-async function request(origin, path, { method = 'GET', body, cookie, csrf, headers = {} } = {}) {
-  const response = await fetch(`${origin}/api${path}`, {
-    method,
-    headers: {
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-      ...(cookie ? { Cookie: cookie } : {}),
-      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
-      ...headers,
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = response.status === 204 ? null : await response.json();
-  return { status: response.status, headers: response.headers, data };
-}
+const { request } = require('./support/shop-http.cjs');
 
 async function startWorker(context) {
   const child = spawn(process.execPath, ['dist/worker.js'], {
@@ -46,7 +33,7 @@ async function startWorker(context) {
     await delay(25);
   }
   assert.match(output, /worker.started/);
-  return { stop };
+  return { stop, hasLogged: (event) => output.includes(event) };
 }
 
 function moscowTimestamp(date) {
@@ -198,7 +185,22 @@ test('employee session, complete publication, durable schedule and cache on Post
   await initialWorker.stop();
   await delay(Math.max(0, due.getTime() - Date.now()) + 25);
   assert.equal((await read('/catalog/products/stone')).status, 404);
-  workers.push(...await Promise.all([startWorker(context), startWorker(context)]));
+  // Reject new publication audits while allowing earlier publications to remain in the fixture.
+  await pool.query(`ALTER TABLE admin_audit ADD CONSTRAINT test_block_publication
+    CHECK (event <> 'release.published') NOT VALID`);
+  const restartedWorkers = await Promise.all([startWorker(context), startWorker(context)]);
+  workers.push(...restartedWorkers);
+  for (let attempt = 0; attempt < 30 && !restartedWorkers.some(worker => worker.hasLogged('release.worker.error')); attempt += 1) {
+    await delay(100);
+  }
+  assert.ok(restartedWorkers.some(worker => worker.hasLogged('release.worker.error')));
+  assert.equal((await read('/catalog/products/stone')).status, 404);
+  const { rows: [pendingJob] } = await pool.query(
+    'SELECT processed_at FROM release_publication_outbox WHERE release_id = $1', [scheduled.id],
+  );
+  assert.equal(pendingJob.processed_at, null);
+  await pool.query('ALTER TABLE admin_audit DROP CONSTRAINT test_block_publication');
+
   let publicProducts;
   for (let attempt = 0; attempt < 30; attempt += 1) {
     publicProducts = (await read('/catalog/products')).data.items;
