@@ -21,6 +21,8 @@ test('rejects invalid admin DTOs before writes and accepts normalized valid inpu
     assert.ok(Array.isArray(response.data.message));
   }
   assert.equal((await pool.query('SELECT FROM admin_login_limits')).rowCount, 0);
+  const invalidLogin = await login({ email: 'not-an-email', password: '' });
+  assert.deepEqual(invalidLogin.data.message, ['Введите корректный адрес электронной почты.', 'Введите пароль.']);
 
   const connected = await login({ email: ` ${employee.email.toUpperCase()} `, password });
   assert.equal(connected.status, 200);
@@ -57,6 +59,13 @@ test('rejects invalid admin DTOs before writes and accepts normalized valid inpu
     assert.ok(Array.isArray(response.data.message), label);
   }
   assert.equal((await pool.query('SELECT FROM products')).rowCount, 0);
+  const invalidVariant = await admin('POST', '/products', {
+    ...product, variants: [variant, { sku: 'WIDE-32', size: 'W32', stock: 0.5 }],
+  });
+  assert.deepEqual(invalidVariant.data.message, ['Вариант 2. Укажите остаток целым числом.']);
+  const invalidId = await admin('PATCH', '/products/bad-id', product);
+  assert.equal(invalidId.status, 400);
+  assert.equal(invalidId.data.message, 'Некорректный идентификатор записи.');
 
   const created = await admin('POST', '/products', product);
   assert.equal(created.status, 201);

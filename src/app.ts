@@ -10,6 +10,7 @@ import { Database } from './database/database.module';
 import { Metrics } from './observability/metrics';
 import { requestLog } from './observability/request-log';
 import { HttpErrors } from './observability/http-errors';
+import { invalidInput } from './validation/validation-exception';
 
 export async function createApp(openApiEnabled: boolean) {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -31,6 +32,8 @@ export async function createApp(openApiEnabled: boolean) {
     whitelist: true,
     forbidNonWhitelisted: true,
     forbidUnknownValues: true,
+    dismissDefaultMessages: true,
+    exceptionFactory: invalidInput,
     validationError: { target: false, value: false },
   }));
 

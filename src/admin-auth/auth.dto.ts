@@ -7,15 +7,15 @@ import { trimText } from '../validation/input';
 export class LoginBody {
   @ApiProperty({ format: 'email', maxLength: 254 })
   @Transform(trimText)
-  @IsString()
-  @IsEmail()
-  @MaxLength(254)
+  @IsString({ message: 'Введите корректный адрес электронной почты.' })
+  @IsEmail({}, { message: 'Введите корректный адрес электронной почты.' })
+  @MaxLength(254, { message: 'Адрес электронной почты должен содержать не более $constraint1 символов.' })
   email!: string;
 
   @ApiProperty({ format: 'password', writeOnly: true, minLength: 1, maxLength: 256 })
-  @IsString()
-  @MinLength(1)
-  @MaxLength(256)
+  @IsString({ message: 'Введите пароль.' })
+  @MinLength(1, { message: 'Введите пароль.' })
+  @MaxLength(256, { message: 'Пароль должен содержать не более $constraint1 символов.' })
   password!: string;
 }
 

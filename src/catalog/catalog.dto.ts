@@ -11,6 +11,7 @@ const skuPattern = /^[A-Z0-9][A-Z0-9._-]{0,63}$/;
 const parseDecimal = ({ value }: { value: unknown }) =>
   typeof value === 'string' && /^[0-9]+$/.test(value) ? Number(value) : value;
 const upper = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toUpperCase() : value;
+const invalidSlug = { message: 'Укажите адрес товара строчными латинскими буквами, цифрами и одиночными дефисами.' };
 
 @ApiSchema({ additionalProperties: false })
 export class VariantInput {
@@ -19,46 +20,46 @@ export class VariantInput {
     description: 'От 1 до 64 символов A–Z, 0–9, точки, подчёркивания или дефиса после нормализации к верхнему регистру',
   })
   @Transform(upper)
-  @IsString()
-  @Matches(skuPattern)
+  @IsString({ message: 'Введите артикул.' })
+  @Matches(skuPattern, { message: 'Артикул должен начинаться с латинской буквы или цифры и содержать не более 64 символов. Допустимы точки, подчёркивания и дефисы.' })
   sku!: string;
 
   @ApiProperty({ example: 'W30', minLength: 1, maxLength: 24, pattern: textWithoutNull.source })
   @Transform(upper)
-  @IsString()
-  @MinLength(1)
-  @MaxLength(24)
-  @Matches(textWithoutNull, nullCharacterError)
+  @IsString({ message: 'Укажите размер.' })
+  @MinLength(1, { message: 'Укажите размер.' })
+  @MaxLength(24, { message: 'Размер должен содержать не более $constraint1 символов.' })
+  @Matches(textWithoutNull, nullCharacterError('Размер'))
   size!: string;
 
   @ApiProperty({ type: 'integer', minimum: 0, maximum: 1_000_000 })
-  @IsInt()
-  @Min(0)
-  @Max(1_000_000)
+  @IsInt({ message: 'Укажите остаток целым числом.' })
+  @Min(0, { message: 'Остаток должен быть не меньше $constraint1.' })
+  @Max(1_000_000, { message: 'Остаток должен быть не больше $constraint1.' })
   stock!: number;
 }
 
 @ApiSchema({ additionalProperties: false })
 export class ProductInput {
   @ApiProperty({ example: 'wide-indigo', minLength: 1, maxLength: 100, pattern: slugPattern.source })
-  @IsString()
-  @MaxLength(100)
-  @Matches(slugPattern)
+  @IsString(invalidSlug)
+  @MaxLength(100, { message: 'Адрес товара должен содержать не более $constraint1 символов.' })
+  @Matches(slugPattern, invalidSlug)
   slug!: string;
 
   @ApiProperty({ example: 'Wide Indigo', minLength: 1, maxLength: 120, pattern: textWithoutNull.source })
   @Transform(trimText)
-  @IsString()
-  @MinLength(1)
-  @MaxLength(120)
-  @Matches(textWithoutNull, nullCharacterError)
+  @IsString({ message: 'Введите название товара.' })
+  @MinLength(1, { message: 'Введите название товара.' })
+  @MaxLength(120, { message: 'Название товара должно содержать не более $constraint1 символов.' })
+  @Matches(textWithoutNull, nullCharacterError('Название товара'))
   name!: string;
 
   @ApiProperty({ maxLength: 5000, pattern: textWithoutNull.source })
   @Transform(trimText)
-  @IsString()
-  @MaxLength(5000)
-  @Matches(textWithoutNull, nullCharacterError)
+  @IsString({ message: 'Описание товара должно быть текстом.' })
+  @MaxLength(5000, { message: 'Описание товара должно содержать не более $constraint1 символов.' })
+  @Matches(textWithoutNull, nullCharacterError('Описание товара'))
   description!: string;
 
   @ApiPropertyOptional({
@@ -66,26 +67,29 @@ export class ProductInput {
     description: 'HTTPS-ссылка без учётных данных',
   })
   @ValidateIf((_object, value) => value !== null && value !== undefined)
-  @IsString()
-  @MaxLength(2048)
-  @Matches(textWithoutNull, nullCharacterError)
-  @IsUrl({ protocols: ['https'], require_protocol: true, disallow_auth: true, allow_protocol_relative_urls: false })
+  @IsString({ message: 'Укажите HTTPS-ссылку на фото.' })
+  @MaxLength(2048, { message: 'Ссылка на фото должна содержать не более $constraint1 символов.' })
+  @Matches(textWithoutNull, nullCharacterError('Ссылка на фото'))
+  @IsUrl(
+    { protocols: ['https'], require_protocol: true, disallow_auth: true, allow_protocol_relative_urls: false },
+    { message: 'Укажите HTTPS-ссылку на фото без логина и пароля.' },
+  )
   imageUrl?: string | null;
 
   @ApiProperty({ type: 'integer', example: 890000, description: 'Цена в копейках', minimum: 1, maximum: 100_000_000 })
-  @IsInt()
-  @Min(1)
-  @Max(100_000_000)
+  @IsInt({ message: 'Укажите цену целым числом копеек.' })
+  @Min(1, { message: 'Цена должна быть не меньше одной копейки.' })
+  @Max(100_000_000, { message: 'Цена должна быть не больше 1 000 000 рублей.' })
   priceKopecks!: number;
 
   @ApiProperty({
     type: [VariantInput], minItems: 1, maxItems: 30, description: 'Плоский массив вариантов с уникальными размерами и артикулами',
   })
-  @IsArray()
-  @ArrayMinSize(1)
-  @ArrayMaxSize(30)
-  @IsObject({ each: true })
-  @ValidateNested({ each: true })
+  @IsArray({ message: 'Передайте варианты товара списком.' })
+  @ArrayMinSize(1, { message: 'Добавьте хотя бы один вариант товара.' })
+  @ArrayMaxSize(30, { message: 'Можно добавить не более $constraint1 вариантов товара.' })
+  @IsObject({ each: true, message: 'Укажите артикул, размер и остаток для каждого варианта товара.' })
+  @ValidateNested({ each: true, message: 'Проверьте данные вариантов товара.' })
   @Type(() => VariantInput)
   variants!: VariantInput[];
 }
@@ -135,18 +139,18 @@ export class PageQuery {
     type: 'integer', default: 1, minimum: 1, maximum: 10000, description: 'Номер страницы, целое число в десятичной записи',
   })
   @Transform(parseDecimal)
-  @IsInt()
-  @Min(1)
-  @Max(10000)
+  @IsInt({ message: 'Укажите номер страницы десятичным целым числом.' })
+  @Min(1, { message: 'Номер страницы должен быть не меньше $constraint1.' })
+  @Max(10000, { message: 'Номер страницы должен быть не больше $constraint1.' })
   page = 1;
 
   @ApiPropertyOptional({
     type: 'integer', default: 24, minimum: 1, maximum: 100, description: 'Размер страницы, целое число в десятичной записи',
   })
   @Transform(parseDecimal)
-  @IsInt()
-  @Min(1)
-  @Max(100)
+  @IsInt({ message: 'Укажите размер страницы десятичным целым числом.' })
+  @Min(1, { message: 'На странице должна быть хотя бы одна запись.' })
+  @Max(100, { message: 'На странице должно быть не более $constraint1 записей.' })
   limit = 24;
 }
 
@@ -167,9 +171,9 @@ export class AdminProductPage extends PageInfo {
 
 export class SlugParam {
   @ApiProperty({ minLength: 1, maxLength: 100, pattern: slugPattern.source })
-  @IsString()
-  @MaxLength(100)
-  @Matches(slugPattern)
+  @IsString(invalidSlug)
+  @MaxLength(100, { message: 'Адрес товара должен содержать не более $constraint1 символов.' })
+  @Matches(slugPattern, invalidSlug)
   slug!: string;
 }
 

@@ -17,6 +17,12 @@ test('rejects malformed queries, product slugs and JSON before handling the requ
     assert.equal(response.status, 400, query);
     assert.ok(Array.isArray(response.data.message), query);
   }
+  const page = await request(origin, '/catalog/products?page=1e2');
+  assert.deepEqual(page.data.message, ['Укажите номер страницы десятичным целым числом.']);
+  const limit = await request(origin, '/catalog/products?limit=101');
+  assert.deepEqual(limit.data.message, ['На странице должно быть не более 100 записей.']);
+  const unknownField = await request(origin, '/catalog/products?sort=price');
+  assert.deepEqual(unknownField.data.message, ['Удалите неизвестные поля из запроса.']);
 
   for (const slug of ['UPPERCASE', 'double--dash', 'escaped%2Fslash', 'a'.repeat(101)]) {
     const response = await request(origin, '/catalog/products/' + slug);
@@ -54,6 +60,7 @@ test('documents input boundaries and HTTP 400 responses in OpenAPI', async (cont
   assert.equal(schemas.ReleaseInput.properties.productIds.uniqueItems, true);
   assert.equal(schemas.ReleaseInput.properties.productIds.items.format, 'uuid');
   assert.ok(new RegExp(schemas.ScheduleInput.properties.scheduledAt.pattern).test('2030-01-01T18:30+03:00'));
+  assert.deepEqual(schemas.BadRequestResponse.properties.message.example, ['Введите корректный адрес электронной почты.']);
 
   for (const route of ['/api/catalog/products', '/api/admin/products', '/api/admin/releases']) {
     const { get } = paths[route];

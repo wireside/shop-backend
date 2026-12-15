@@ -6,7 +6,8 @@ export class BadRequestResponse {
 
   @ApiProperty({
     oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
-    description: 'Сообщение об ошибке или список ошибок валидации',
+    description: 'Сообщение об ошибке или список ошибок валидации на русском языке',
+    example: ['Введите корректный адрес электронной почты.'],
   })
   message!: string | string[];
 

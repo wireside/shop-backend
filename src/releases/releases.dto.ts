@@ -10,10 +10,10 @@ const scheduledAtPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})
 export class ReleaseInput {
   @ApiProperty({ example: 'Выпуск 01', minLength: 1, maxLength: 120, pattern: textWithoutNull.source })
   @Transform(trimText)
-  @IsString()
-  @MinLength(1)
-  @MaxLength(120)
-  @Matches(textWithoutNull, nullCharacterError)
+  @IsString({ message: 'Введите название выпуска.' })
+  @MinLength(1, { message: 'Введите название выпуска.' })
+  @MaxLength(120, { message: 'Название выпуска должно содержать не более $constraint1 символов.' })
+  @Matches(textWithoutNull, nullCharacterError('Название выпуска'))
   title!: string;
 
   @ApiProperty({
@@ -23,10 +23,10 @@ export class ReleaseInput {
   @Transform(({ value }: { value: unknown }) => Array.isArray(value)
     ? value.map((id: unknown) => typeof id === 'string' ? id.toLowerCase() : id)
     : value)
-  @IsArray()
-  @ArrayMaxSize(100)
-  @ArrayUnique()
-  @IsUUID('4', { each: true })
+  @IsArray({ message: 'Передайте товары выпуска списком.' })
+  @ArrayMaxSize(100, { message: 'В выпуск можно добавить не более $constraint1 товаров.' })
+  @ArrayUnique({ message: 'Удалите повторяющиеся товары из выпуска.' })
+  @IsUUID('4', { each: true, message: 'Укажите корректные идентификаторы товаров.' })
   productIds!: string[];
 }
 
@@ -36,9 +36,9 @@ export class ScheduleInput {
     pattern: scheduledAtPattern.source, example: '2026-12-20T18:30:00+03:00',
     description: 'Дата ISO 8601 с обязательным смещением UTC или Z. Секунды необязательны.',
   })
-  @IsString()
-  @IsISO8601({ strict: true, strictSeparator: true })
-  @Matches(scheduledAtPattern)
+  @IsString({ message: 'Укажите дату и время публикации.' })
+  @IsISO8601({ strict: true, strictSeparator: true }, { message: 'Укажите корректную дату и время публикации со смещением UTC.' })
+  @Matches(scheduledAtPattern, { message: 'Укажите дату и время публикации со смещением UTC.' })
   scheduledAt!: string;
 }
 
