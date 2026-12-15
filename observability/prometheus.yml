@@ -1,0 +1,11 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+rule_files: [alerts.yml]
+scrape_configs:
+  - job_name: shop-api
+    static_configs:
+      - targets: ['host.docker.internal:9101']
+  - job_name: shop-worker
+    static_configs:
+      - targets: ['host.docker.internal:9102']

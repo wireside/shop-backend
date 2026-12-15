@@ -1,0 +1,17 @@
+groups:
+  - name: shtanishkin
+    rules:
+      - alert: ReleasePublicationOverdue
+        expr: max(shop_release_oldest_due_seconds) > 30
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A scheduled Shtanishkin release is overdue'
+      - alert: ReleaseWorkerUnavailable
+        expr: up{job="shop-worker"} == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Shtanishkin publication worker is unavailable'

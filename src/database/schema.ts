@@ -1,0 +1,103 @@
+import { sql } from 'drizzle-orm';
+import {
+  bigint, boolean, check, index, inet, integer, json, jsonb, pgTable, primaryKey,
+  text, timestamp, unique, uuid, varchar,
+} from 'drizzle-orm/pg-core';
+
+export const employees = pgTable('employees', {
+  id: uuid().defaultRandom().primaryKey(),
+  email: text().notNull().unique('employees_email_key'),
+  passwordHash: text('password_hash').notNull(),
+  active: boolean().notNull().default(true),
+}, (table) => [check('employees_email_check', sql`${table.email} = lower(${table.email})`)]);
+
+export const adminSessions = pgTable('admin_sessions', {
+  sid: varchar().primaryKey(),
+  sess: json().notNull(),
+  expire: timestamp({ precision: 6 }).notNull(),
+}, (table) => [index('admin_sessions_expire_idx').on(table.expire)]);
+
+export const adminLoginLimits = pgTable('admin_login_limits', {
+  address: inet().primaryKey(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  attempts: integer().notNull(),
+}, (table) => [index('admin_login_limits_expiry_idx').on(table.expiresAt)]);
+
+export const adminAudit = pgTable('admin_audit', {
+  id: bigint({ mode: 'bigint' }).primaryKey().generatedAlwaysAsIdentity(),
+  employeeId: uuid('employee_id').references(() => employees.id),
+  event: text().notNull(),
+  entityId: uuid('entity_id').notNull(),
+  requestId: uuid('request_id').notNull(),
+  details: jsonb().$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const products = pgTable('products', {
+  id: uuid().defaultRandom().primaryKey(),
+  slug: text().notNull().unique('products_slug_key'),
+  name: text().notNull(),
+  description: text().notNull(),
+  imageUrl: text('image_url'),
+  priceKopecks: integer('price_kopecks').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  check('products_slug_check', sql`${table.slug} ~ '^[a-z0-9]+(-[a-z0-9]+)*$'`),
+  check('products_name_check', sql`btrim(${table.name}) <> ''`),
+  check('products_price_kopecks_check', sql`${table.priceKopecks} > 0`),
+]);
+
+export const productVariants = pgTable('product_variants', {
+  productId: uuid('product_id').notNull().references(() => products.id, { onDelete: 'cascade' }),
+  sku: text().notNull().unique('product_variants_sku_key'),
+  size: text().notNull(),
+  stock: integer().notNull(),
+  position: integer().notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.productId, table.position], name: 'product_variants_pkey' }),
+  unique('product_variants_product_id_size_key').on(table.productId, table.size),
+  check('product_variants_sku_check', sql`btrim(${table.sku}) <> ''`),
+  check('product_variants_size_check', sql`btrim(${table.size}) <> ''`),
+  check('product_variants_stock_check', sql`${table.stock} >= 0`),
+  check('product_variants_position_check', sql`${table.position} >= 0`),
+]);
+
+export const releases = pgTable('releases', {
+  id: uuid().defaultRandom().primaryKey(),
+  title: text().notNull(),
+  status: text({ enum: ['draft', 'scheduled', 'published'] }).notNull().default('draft'),
+  scheduledAt: timestamp('scheduled_at', { withTimezone: true }),
+  publishedAt: timestamp('published_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  check('releases_title_check', sql`btrim(${table.title}) <> ''`),
+  check('releases_check', sql`
+    (${table.status} = 'draft' AND ${table.scheduledAt} IS NULL AND ${table.publishedAt} IS NULL)
+    OR (${table.status} = 'scheduled' AND ${table.scheduledAt} IS NOT NULL AND ${table.publishedAt} IS NULL)
+    OR (${table.status} = 'published' AND ${table.publishedAt} IS NOT NULL)
+  `),
+  index('releases_public_idx').on(table.publishedAt.desc(), table.id).where(sql`${table.status} = 'published'`),
+]);
+
+export const releaseProducts = pgTable('release_products', {
+  releaseId: uuid('release_id').notNull().references(() => releases.id),
+  productId: uuid('product_id').notNull().unique('release_products_product_id_key').references(() => products.id),
+  position: integer().notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.releaseId, table.position], name: 'release_products_pkey' }),
+  check('release_products_position_check', sql`${table.position} >= 0`),
+]);
+
+export const releasePublicationOutbox = pgTable('release_publication_outbox', {
+  releaseId: uuid('release_id').primaryKey().references(() => releases.id),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id),
+  runAt: timestamp('run_at', { withTimezone: true }).notNull(),
+  processedAt: timestamp('processed_at', { withTimezone: true }),
+}, (table) => [
+  index('release_publication_due_idx').on(table.runAt, table.releaseId).where(sql`${table.processedAt} IS NULL`),
+]);
+
+export const catalogRevision = pgTable('catalog_revision', {
+  singleton: boolean().primaryKey().default(true),
+  revision: bigint({ mode: 'bigint' }).notNull().default(0n),
+}, (table) => [check('catalog_revision_singleton_check', sql`${table.singleton}`)]);
