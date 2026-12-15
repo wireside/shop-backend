@@ -1,0 +1,68 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { createApp } = require('../dist/app.js');
+const { request } = require('./support/shop-http.cjs');
+
+test('rejects malformed queries, product slugs and JSON before handling the request', async (context) => {
+  const app = await createApp(false);
+  context.after(() => app.close());
+  await app.listen(0, '127.0.0.1');
+  const origin = await app.getUrl();
+
+  for (const query of [
+    'page=0', 'page=10001', 'page=1e2', 'page=0x10', 'page=%202',
+    'page=1&page=2', 'page=', 'limit=101', 'limit=1.5', 'sort=price',
+  ]) {
+    const response = await request(origin, '/catalog/products?' + query);
+    assert.equal(response.status, 400, query);
+    assert.ok(Array.isArray(response.data.message), query);
+  }
+
+  for (const slug of ['UPPERCASE', 'double--dash', 'escaped%2Fslash', 'a'.repeat(101)]) {
+    const response = await request(origin, '/catalog/products/' + slug);
+    assert.equal(response.status, 400, slug);
+  }
+
+  const invalidJson = await fetch(origin + '/api/admin/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: 'not-json',
+  });
+  assert.equal(invalidJson.status, 400);
+  assert.deepEqual(await invalidJson.json(), {
+    statusCode: 400, error: 'Bad Request', message: 'Некорректный JSON',
+  });
+});
+
+test('documents input boundaries and HTTP 400 responses in OpenAPI', async (context) => {
+  const app = await createApp(true);
+  context.after(() => app.close());
+  await app.listen(0, '127.0.0.1');
+  const response = await request(await app.getUrl(), '/openapi.json');
+  assert.equal(response.status, 200);
+  const { components: { schemas }, paths } = response.data;
+
+  for (const dto of ['LoginBody', 'ProductInput', 'VariantInput', 'ReleaseInput', 'ScheduleInput']) {
+    assert.equal(schemas[dto].additionalProperties, false, dto);
+  }
+  assert.equal(schemas.LoginBody.properties.password.maxLength, 256);
+  assert.equal(schemas.LoginBody.properties.password.writeOnly, true);
+  assert.equal(schemas.ProductInput.properties.priceKopecks.type, 'integer');
+  assert.equal(schemas.ProductInput.properties.priceKopecks.maximum, 100_000_000);
+  assert.equal(schemas.ProductInput.properties.variants.maxItems, 30);
+  assert.equal(schemas.ProductInput.properties.imageUrl.nullable, true);
+  assert.equal(schemas.ReleaseInput.properties.productIds.uniqueItems, true);
+  assert.equal(schemas.ReleaseInput.properties.productIds.items.format, 'uuid');
+  assert.ok(new RegExp(schemas.ScheduleInput.properties.scheduledAt.pattern).test('2030-01-01T18:30+03:00'));
+
+  for (const route of ['/api/catalog/products', '/api/admin/products', '/api/admin/releases']) {
+    const { get } = paths[route];
+    const page = get.parameters.find(({ name }) => name === 'page');
+    assert.equal(page.schema.type, 'integer', route);
+    assert.equal(page.schema.maximum, 10000, route);
+    assert.equal(get.responses['400'].content['application/json'].schema.$ref, '#/components/schemas/BadRequestResponse');
+  }
+  const publish = paths['/api/admin/releases/{id}/publish'].post;
+  assert.equal(publish.parameters.find(({ in: location }) => location === 'path').schema.format, 'uuid');
+  assert.equal(publish.responses['400'].content['application/json'].schema.$ref, '#/components/schemas/BadRequestResponse');
+});

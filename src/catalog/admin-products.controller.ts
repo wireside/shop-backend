@@ -1,9 +1,10 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import {
-  ApiBadRequestResponse, ApiConflictResponse, ApiCreatedResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiTags,
+  ApiBadRequestResponse, ApiConflictResponse, ApiCreatedResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam, ApiTags,
 } from '@nestjs/swagger';
 import { CsrfHeader, CurrentActor, EmployeeOnly } from '../admin-auth/admin.guards';
 import type { Actor } from '../database/audit';
+import { BadRequestResponse } from '../validation/bad-request.dto';
 import { AdminProduct, AdminProductPage, PageQuery, ProductInput } from './catalog.dto';
 import { ProductsService } from './products.service';
 
@@ -16,6 +17,7 @@ export class AdminProductsController {
   @Get()
   @ApiOperation({ summary: 'Список товаров, включая черновики и варианты с остатками' })
   @ApiOkResponse({ type: AdminProductPage })
+  @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректные параметры пагинации' })
   list(@Query() page: PageQuery) {
     return this.products.list(page);
   }
@@ -24,17 +26,18 @@ export class AdminProductsController {
   @CsrfHeader()
   @ApiOperation({ summary: 'Создать товар и все варианты одной транзакцией' })
   @ApiCreatedResponse({ type: AdminProduct })
-  @ApiBadRequestResponse({ description: 'Некорректные данные товара или дублирование размеров и артикулов' })
+  @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректные данные товара или дублирование размеров и артикулов' })
   @ApiConflictResponse({ description: 'Адрес товара или артикул уже используется' })
   create(@Body() input: ProductInput, @CurrentActor() actor: Actor) {
     return this.products.save(input, actor);
   }
 
   @Patch(':id')
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
   @CsrfHeader()
   @ApiOperation({ summary: 'Заменить данные товара и варианты до планирования выпуска' })
   @ApiOkResponse({ type: AdminProduct })
-  @ApiBadRequestResponse({ description: 'Некорректные данные товара или дублирование размеров и артикулов' })
+  @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректные данные товара или дублирование размеров и артикулов' })
   @ApiNotFoundResponse({ description: 'Товар не найден' })
   @ApiConflictResponse({ description: 'Товар уже запланирован или опубликован, либо есть конфликт данных' })
   update(@Param('id', ParseUUIDPipe) id: string, @Body() input: ProductInput, @CurrentActor() actor: Actor) {

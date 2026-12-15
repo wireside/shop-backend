@@ -1,13 +1,18 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiSchema } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
+import { trimText } from '../validation/input';
 
+@ApiSchema({ additionalProperties: false })
 export class LoginBody {
-  @ApiProperty({ format: 'email' })
+  @ApiProperty({ format: 'email', maxLength: 254 })
+  @Transform(trimText)
+  @IsString()
   @IsEmail()
   @MaxLength(254)
   email!: string;
 
-  @ApiProperty({ format: 'password', writeOnly: true })
+  @ApiProperty({ format: 'password', writeOnly: true, minLength: 1, maxLength: 256 })
   @IsString()
   @MinLength(1)
   @MaxLength(256)

@@ -4,6 +4,7 @@ import {
   ApiTooManyRequestsResponse, ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
+import { BadRequestResponse } from '../validation/bad-request.dto';
 import { CsrfGuard, CsrfHeader, EmployeeOnly } from './admin.guards';
 import { LoginBody, SessionResponse } from './auth.dto';
 import { AuthService } from './auth.service';
@@ -27,7 +28,7 @@ export class AuthController {
   @CsrfHeader()
   @ApiOperation({ summary: 'Войти по почте и паролю и обновить идентификатор сессии' })
   @ApiOkResponse({ type: SessionResponse })
-  @ApiBadRequestResponse({ description: 'Некорректный формат почты или пароля' })
+  @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректный формат почты или пароля' })
   @ApiUnauthorizedResponse({ description: 'Неверная почта или пароль' })
   @ApiTooManyRequestsResponse({ description: 'Превышен лимит попыток входа' })
   async login(@Req() request: Request, @Body() body: LoginBody): Promise<SessionResponse> {

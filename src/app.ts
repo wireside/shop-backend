@@ -30,6 +30,7 @@ export async function createApp(openApiEnabled: boolean) {
     transform: true,
     whitelist: true,
     forbidNonWhitelisted: true,
+    forbidUnknownValues: true,
     validationError: { target: false, value: false },
   }));
 

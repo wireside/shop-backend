@@ -5,6 +5,7 @@ import {
 import { and, desc, eq } from 'drizzle-orm';
 import { Database } from '../database/database.module';
 import { products, releaseProducts, releases } from '../database/schema';
+import { BadRequestResponse } from '../validation/bad-request.dto';
 import { CatalogCache } from './catalog-cache';
 import { PageQuery, PublicProduct, PublicProductPage, SlugParam, pageResult } from './catalog.dto';
 import { publicProductFields } from './product-projection';
@@ -19,7 +20,7 @@ export class CatalogController {
   @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Товары опубликованных выпусков, новые выпуски первыми' })
   @ApiOkResponse({ type: PublicProductPage })
-  @ApiBadRequestResponse({ description: 'Некорректные параметры пагинации' })
+  @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректные параметры пагинации' })
   list(@Query() { page, limit }: PageQuery) {
     return this.cache.read(limit === 24 && page <= 10 ? `list:${page}` : null, async () => {
       const rows = await this.releaseProducts()
@@ -35,7 +36,7 @@ export class CatalogController {
   @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Карточка опубликованного товара с доступными размерами' })
   @ApiOkResponse({ type: PublicProduct })
-  @ApiBadRequestResponse({ description: 'Некорректный адрес товара' })
+  @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректный адрес товара' })
   @ApiNotFoundResponse({ description: 'Товар отсутствует в публичном каталоге' })
   async detail(@Param() { slug }: SlugParam) {
     const product = await this.cache.read(`product:${slug}`, async () => {
