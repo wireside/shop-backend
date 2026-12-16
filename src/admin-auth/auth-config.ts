@@ -13,6 +13,7 @@ function positiveInteger(name: string, fallback: number) {
 export class AdminAuthConfig {
   readonly idleMs = positiveInteger('ADMIN_SESSION_IDLE_SECONDS', 28_800) * 1000;
   readonly maxSessionMs = positiveInteger('ADMIN_SESSION_MAX_SECONDS', 86_400) * 1000;
+  readonly rememberDeviceMs = positiveInteger('ADMIN_REMEMBER_DEVICE_SECONDS', 604_800) * 1000;
   readonly maxLoginAttempts = positiveInteger('ADMIN_LOGIN_MAX_ATTEMPTS', 10);
   readonly loginWindowSeconds = positiveInteger('ADMIN_LOGIN_WINDOW_SECONDS', 60);
 

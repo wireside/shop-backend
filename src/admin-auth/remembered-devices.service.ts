@@ -5,16 +5,16 @@ import type { Request } from 'express';
 import { Database } from '../database/database.module';
 import { adminRememberedDevices as devices, employees } from '../database/schema';
 import { employeeIdentity } from './access';
+import { AdminAuthConfig } from './auth-config';
 import { readDeviceCookie } from './session';
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
-const rememberedDeviceMs = 7 * 24 * 60 * 60 * 1000;
 const newToken = () => randomBytes(32).toString('base64url');
 const unexpired = gt(devices.expiresAt, sql`clock_timestamp()`);
 
 @Injectable()
 export class RememberedDevicesService {
-  constructor(private readonly database: Database) {}
+  constructor(private readonly database: Database, private readonly config: AdminAuthConfig) {}
 
   async issue(employeeId: string, employeeVersion: number) {
     const token = newToken();
@@ -27,7 +27,7 @@ export class RememberedDevicesService {
       await tx.delete(devices).where(and(eq(devices.employeeId, employeeId), lte(devices.expiresAt, sql`now()`)));
       const [created] = await tx.insert(devices).values({
         employeeId, employeeVersion, tokenHash: hashToken(token),
-        expiresAt: new Date(Date.now() + rememberedDeviceMs),
+        expiresAt: new Date(Date.now() + this.config.rememberDeviceMs),
       }).returning({ id: devices.id, expiresAt: devices.expiresAt });
       return { ...created, token };
     });

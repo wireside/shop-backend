@@ -75,8 +75,11 @@ test('verified requests roll the configured idle deadline while the absolute dea
   assert.equal(expired.data.canRestore, false);
 });
 
-test('remembered devices restore across replicas with a single-use rotated key and fixed seven-day lifetime', async context => {
-  const { pool, startApp } = await isolatedShop(context, { openApi: true });
+test('remembered devices restore across replicas with a single-use key and a configured fixed lifetime', async context => {
+  const rememberSeconds = 7200;
+  const { pool, startApp } = await isolatedShop(context, {
+    openApi: true, env: { ADMIN_REMEMBER_DEVICE_SECONDS: String(rememberSeconds) },
+  });
   const { origin } = await startApp();
   const { origin: replica } = await startApp();
   const account = await seedEmployee(pool);
@@ -90,7 +93,9 @@ test('remembered devices restore across replicas with a single-use rotated key a
     [hash(cookie)],
   )).rows[0];
   const saved = await savedDevice(first.device);
-  assert.ok(Math.abs(saved.expires_at.getTime() - signedInAt - 7 * 86400_000) < 5000);
+  assert.ok(Math.abs(saved.expires_at.getTime() - signedInAt - rememberSeconds * 1000) < 5000);
+  const expires = deviceHeader(first.response).match(/Expires=([^;]+)/)?.[1];
+  assert.ok(Math.abs(Date.parse(expires) - saved.expires_at.getTime()) < 1000);
   assert.ok(saved.token_hash !== first.device.split('=')[1]);
 
   await expireSession(pool, first);
