@@ -36,33 +36,88 @@ function restore(origin, challenge) {
   return request(origin, '/admin/auth/restore', { ...challenge, method: 'POST' });
 }
 
-test('verified requests roll the configured session lifetime and cannot restore an expired ordinary session', async context => {
-  const { pool, startApp } = await isolatedShop(context, {
-    env: { ADMIN_SESSION_SECONDS: '45' },
-  });
+test('session checks and protected requests renew the cookie, PostgreSQL session and ordinary device', async context => {
+  const sessionSeconds = 45;
+  const { pool, startApp } = await isolatedShop(context, { env: { ADMIN_SESSION_SECONDS: String(sessionSeconds) } });
   const { origin } = await startApp();
+  const { origin: replica } = await startApp();
   const account = await seedEmployee(pool);
   const session = await signIn(origin, account);
   assert.equal(session.device, undefined);
+
   const state = async () => (await pool.query(
-    "SELECT sess, extract(epoch FROM expire - (clock_timestamp() AT TIME ZONE 'UTC'))::int AS ttl FROM admin_sessions WHERE sess->>'csrfToken' = $1",
+    `SELECT s.sess->>'authenticatedUntil' AS legacy_deadline,
+       s.expire AT TIME ZONE 'UTC' AS session_expires, d.expires_at AS device_expires
+     FROM admin_sessions s JOIN admin_devices d ON d.id::text = s.sess->>'deviceId'
+     WHERE s.sess->>'csrfToken' = $1`,
     [session.csrf],
   )).rows[0];
-  const initial = await state();
-  assert.ok(initial.ttl >= 43 && initial.ttl <= 46, `initial store TTL: ${initial.ttl}`);
-  assert.equal(initial.sess.authenticatedUntil, undefined);
 
-  await pool.query("UPDATE admin_sessions SET expire = (now() AT TIME ZONE 'UTC') + interval '12 seconds' WHERE sess->>'csrfToken' = $1", [session.csrf]);
-  const checked = await request(origin, '/admin/auth/session', session);
-  assert.equal(checked.status, 200);
+  async function assertRenewed(response, requestTime) {
+    assert.equal(response.status, 200);
+    assert.equal(sessionCookie(response), session.cookie);
+    const cookieExpires = Date.parse(sessionHeaders(response).match(/Expires=([^;]+)/)[1]);
+    const { session_expires, device_expires, legacy_deadline } = await state();
+    assert.equal(legacy_deadline, null);
+    for (const deadline of [cookieExpires, session_expires.getTime(), device_expires.getTime()]) {
+      assert.ok(Math.abs(deadline - requestTime - sessionSeconds * 1000) < 2500, `Unexpected expiry: ${deadline}`);
+    }
+  }
+
+  async function shortenExpiry() {
+    await pool.query(`WITH session AS (
+      UPDATE admin_sessions SET expire = (now() AT TIME ZONE 'UTC') + interval '12 seconds'
+      WHERE sess->>'csrfToken' = $1 RETURNING sess
+    )
+    UPDATE admin_devices SET expires_at = now() + interval '12 seconds'
+    FROM session WHERE admin_devices.id::text = session.sess->>'deviceId'`, [session.csrf]);
+  }
+
+  await assertRenewed(session.response, Date.now());
+
+  await shortenExpiry();
+  const checkedAt = Date.now();
+  const checked = await request(replica, '/admin/auth/session', session);
   assert.equal(checked.data.employee.id, account.employee.id);
-  assert.ok(sessionHeaders(checked));
-  const renewed = await state();
-  assert.ok(renewed.ttl >= 43 && renewed.ttl <= 46, `renewed store TTL: ${renewed.ttl}`);
+  assert.equal(checked.data.csrfToken, session.csrf);
+  await assertRenewed(checked, checkedAt);
+
+  await shortenExpiry();
+  const protectedRequestAt = Date.now();
+  await assertRenewed(await request(origin, '/admin/products', session), protectedRequestAt);
+
   await expireSession(pool, session);
   const expired = await request(origin, '/admin/auth/session', session);
   assert.equal(expired.data.employee, null);
   assert.equal(expired.data.canRestore, false);
+});
+
+test('the first authorized request upgrades a still-valid legacy session to rolling expiry', async context => {
+  const { pool, startApp } = await isolatedShop(context, { env: { ADMIN_SESSION_SECONDS: '60' } });
+  const { origin } = await startApp();
+  const account = await seedEmployee(pool);
+  const session = await signIn(origin, account);
+  const legacyDeadline = Date.now() + 15_000;
+  await pool.query(
+    `UPDATE admin_sessions
+     SET sess = jsonb_set(sess::jsonb, '{authenticatedUntil}', to_jsonb($1::bigint))::json,
+         expire = to_timestamp($1::double precision / 1000) AT TIME ZONE 'UTC'
+     WHERE sess->>'csrfToken' = $2`,
+    [legacyDeadline, session.csrf],
+  );
+
+  const response = await request(origin, '/admin/products', session);
+  assert.equal(response.status, 200);
+  assert.equal(sessionCookie(response), session.cookie);
+  const expires = Date.parse(sessionHeaders(response).match(/Expires=([^;]+)/)[1]);
+  assert.ok(expires > legacyDeadline + 30_000, 'browser cookie must advance past the old deadline');
+  const { rows: [stored] } = await pool.query(
+    `SELECT sess->>'authenticatedUntil' AS legacy_deadline, expire AT TIME ZONE 'UTC' AS expires
+     FROM admin_sessions WHERE sess->>'csrfToken' = $1`,
+    [session.csrf],
+  );
+  assert.equal(stored.legacy_deadline, null);
+  assert.ok(stored.expires.getTime() > legacyDeadline + 30_000);
 });
 
 test('remembered devices restore across replicas with a single-use key and a configurable rolling lifetime', async context => {
@@ -118,7 +173,11 @@ test('remembered devices restore across replicas with a single-use key and a con
   });
   assert.equal(checked.status, 200);
   assert.equal(deviceCookie(checked), deviceCookie(success));
-  assert.ok(Math.abs((await savedDevice(deviceCookie(success))).expires_at.getTime() - Date.now() - rememberSeconds * 1000) < 5000);
+  assert.equal(sessionCookie(checked), active.cookie);
+  const renewed = await savedDevice(deviceCookie(success));
+  const renewedCookieExpires = Date.parse(deviceHeader(checked).match(/Expires=([^;]+)/)[1]);
+  assert.ok(Math.abs(renewed.expires_at.getTime() - Date.now() - rememberSeconds * 1000) < 5000);
+  assert.ok(Math.abs(renewedCookieExpires - renewed.expires_at.getTime()) < 1000);
   assert.equal((await request(replica, '/admin/products', second)).status, 200);
 
   // A logout sent with the immediately replaced token still revokes the device.

@@ -25,7 +25,10 @@ export class AuthController {
   ) {}
 
   @Get('session')
-  @ApiOperation({ summary: 'Проверить и продлить текущую сессию, получить токен CSRF' })
+  @ApiOperation({
+    summary: 'Проверить и продлить текущую сессию, получить токен CSRF',
+    description: 'Действующая сессия продлевается на полный настроенный срок, включая ещё действующие сессии старого формата.',
+  })
   @ApiOkResponse({ type: SessionResponse })
   async getSession(@Req() request: Request): Promise<SessionResponse> {
     const employee = await this.auth.employee(request);
