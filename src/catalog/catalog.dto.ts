@@ -1,12 +1,12 @@
-import { ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, ApiSchema, PartialType } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsInt, IsObject, IsString, IsUrl, Matches,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsInt, IsObject, IsString, IsUrl, IsUUID, Matches,
   Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { nullCharacterError, textWithoutNull, trimText } from '../validation/input';
 
-const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const skuPattern = /^[A-Z0-9][A-Z0-9._-]{0,63}$/;
 const parseDecimal = ({ value }: { value: unknown }) =>
   typeof value === 'string' && /^[0-9]+$/.test(value) ? Number(value) : value;
@@ -40,7 +40,15 @@ export class VariantInput {
 }
 
 @ApiSchema({ additionalProperties: false })
-export class ProductInput {
+export class ProductCategoryInput {
+  @ApiProperty({ type: String, format: 'uuid', nullable: true, description: 'ID категории или null для снятия категории' })
+  @ValidateIf((_object, value) => value !== null)
+  @IsUUID('4', { message: 'Выберите корректную категорию товара.' })
+  categoryId!: string | null;
+}
+
+@ApiSchema({ additionalProperties: false })
+export class ProductInput extends PartialType(ProductCategoryInput) {
   @ApiProperty({ example: 'wide-indigo', minLength: 1, maxLength: 100, pattern: slugPattern.source })
   @IsString(invalidSlug)
   @MaxLength(100, { message: 'Адрес товара должен содержать не более $constraint1 символов.' })
@@ -126,6 +134,9 @@ export class PublicProduct extends ProductFields {
 }
 
 export class AdminProduct extends ProductFields {
+  @ApiProperty({ type: String, nullable: true, format: 'uuid' })
+  categoryId!: string | null;
+
   @ApiProperty({ type: [VariantInput] })
   variants!: VariantInput[];
   @ApiProperty({ type: String, nullable: true, format: 'uuid' })
@@ -152,6 +163,16 @@ export class PageQuery {
   @Min(1, { message: 'На странице должна быть хотя бы одна запись.' })
   @Max(100, { message: 'На странице должно быть не более $constraint1 записей.' })
   limit = 24;
+}
+
+export class CatalogQuery extends PageQuery {
+  @ApiPropertyOptional({
+    maxLength: 100, pattern: slugPattern.source, example: 'jeans', description: 'Адрес категории',
+  })
+  @ValidateIf((_object, value) => value !== undefined)
+  @MaxLength(100, { message: 'Адрес категории должен содержать не более $constraint1 символов.' })
+  @Matches(slugPattern, { message: 'Укажите корректный адрес категории.' })
+  category?: string;
 }
 
 class PageInfo {

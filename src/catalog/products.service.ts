@@ -3,7 +3,8 @@ import { desc, eq } from 'drizzle-orm';
 import { audit, type Actor } from '../database/audit';
 import { postgresErrorCode } from '../database/database-error';
 import { Database, type DatabaseTransaction } from '../database/database.module';
-import { products, productVariants, releaseProducts, releases } from '../database/schema';
+import { categories, products, productVariants, releaseProducts, releases } from '../database/schema';
+import { advanceCatalogRevision } from './catalog-revision';
 import { PageQuery, ProductInput, pageResult } from './catalog.dto';
 import { adminProductFields } from './product-projection';
 
@@ -36,6 +37,7 @@ export class ProductsService {
     try {
       return await this.database.transaction(async (tx) => {
         if (id) await this.lockEditableProduct(tx, id);
+        await this.ensureCategory(tx, product.categoryId);
         const values = { ...product, imageUrl: product.imageUrl ?? null };
         const [{ id: productId }] = id
           ? await tx.update(products).set(values).where(eq(products.id, id)).returning({ id: products.id })
@@ -45,7 +47,7 @@ export class ProductsService {
         await tx.insert(productVariants).values(variants.map((variant, position) => ({
           ...variant, productId, position,
         })));
-        await audit(tx, actor, id ? 'product.updated' : 'product.created', productId, { variants });
+        await audit(tx, actor, id ? 'product.updated' : 'product.created', productId, { variants, categoryId: product.categoryId });
         const [saved] = await adminProducts(tx).where(eq(products.id, productId));
         return saved;
       });
@@ -57,9 +59,32 @@ export class ProductsService {
     }
   }
 
-  private async lockEditableProduct(tx: DatabaseTransaction, id: string) {
+  async setCategory(id: string, categoryId: string | null, actor: Actor) {
+    return this.database.transaction(async (tx) => {
+      await this.lockProduct(tx, id);
+      const [product] = await adminProducts(tx).where(eq(products.id, id));
+      if (product.categoryId === categoryId) return product;
+      await this.ensureCategory(tx, categoryId);
+      await tx.update(products).set({ categoryId }).where(eq(products.id, id));
+      if (product.releaseStatus === 'published') await advanceCatalogRevision(tx);
+      await audit(tx, actor, 'product.category_updated', id, { from: product.categoryId, to: categoryId });
+      return { ...product, categoryId };
+    });
+  }
+
+  private async ensureCategory(tx: DatabaseTransaction, id?: string | null) {
+    if (!id) return;
+    const [category] = await tx.select({ id: categories.id }).from(categories).where(eq(categories.id, id));
+    if (!category) throw new BadRequestException('Выбранная категория не найдена');
+  }
+
+  private async lockProduct(tx: DatabaseTransaction, id: string) {
     const [product] = await tx.select({ id: products.id }).from(products).where(eq(products.id, id)).for('update');
     if (!product) throw new NotFoundException('Товар не найден');
+  }
+
+  private async lockEditableProduct(tx: DatabaseTransaction, id: string) {
+    await this.lockProduct(tx, id);
     const [release] = await tx.select({ status: releases.status })
       .from(releaseProducts)
       .innerJoin(releases, eq(releases.id, releaseProducts.releaseId))

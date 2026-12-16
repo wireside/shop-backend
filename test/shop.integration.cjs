@@ -71,7 +71,7 @@ test('employee session, complete publication, durable schedule and cache on Post
     'INSERT INTO employees (email, password_hash) VALUES ($1, $2) RETURNING id, email',
     [email, await hashPassword(password)],
   );
-  assert.equal((await runner(migration)).length, 1);
+  assert.equal((await runner(migration)).length, 2);
   assert.equal((await runner(migration)).length, 0);
   async function startApp() {
     const app = await createApp(true);
@@ -125,7 +125,8 @@ test('employee session, complete publication, durable schedule and cache on Post
 
   assert.equal((await request(origin, '/admin/products', { method: 'POST', body: productBody('wide'), cookie })).status, 403);
   assert.equal((await admin('POST', '/products', { ...productBody('bad'), variants: [] })).status, 400);
-  const wide = (await admin('POST', '/products', productBody('wide'))).data;
+  const category = (await admin('POST', '/categories', { name: 'Джинсы', slug: 'jeans' })).data;
+  const wide = (await admin('POST', '/products', { ...productBody('wide'), categoryId: category.id })).data;
   const loose = (await admin('POST', '/products', productBody('loose'))).data;
   assert.ok(wide.id && loose.id);
   assert.equal((await admin('PATCH', `/products/${loose.id}`, { ...productBody('loose'), name: 'Loose Black' })).status, 200);
@@ -146,6 +147,8 @@ test('employee session, complete publication, durable schedule and cache on Post
   const oldKey = `${databaseName}:catalog:v1:0:list:1`;
   assert.ok(await redis.get(oldKey));
   assert.ok(await redis.ttl(oldKey) > 0);
+  assert.deepEqual((await read('/catalog/categories')).data, []);
+  assert.equal(await redis.get(`${databaseName}:catalog:v1:0:categories`), '[]');
 
   const beforeOrAfter = async () => {
     const { data } = await read('/catalog/products');
@@ -163,6 +166,8 @@ test('employee session, complete publication, durable schedule and cache on Post
   assert.equal(card.status, 200);
   assert.deepEqual(card.data.variants, [{ size: 'W30', available: true }, { size: 'W32', available: false }]);
   assert.ok(await redis.get(`${databaseName}:catalog:v1:1:product:wide`));
+  assert.deepEqual((await request(secondOrigin, '/catalog/categories')).data, [category]);
+  assert.ok(await redis.get(`${databaseName}:catalog:v1:1:categories`));
   assert.equal((await admin('PATCH', `/products/${wide.id}`, productBody('wide'))).status, 409);
 
   const stone = (await admin('POST', '/products', productBody('stone'))).data;
@@ -217,6 +222,11 @@ test('employee session, complete publication, durable schedule and cache on Post
     { entity_id: scheduled.id, details: { source: 'worker' } },
   ]);
   assert.equal((await pool.query('SELECT revision FROM catalog_revision')).rows[0].revision, '2');
+  assert.deepEqual((await read('/catalog/categories')).data, [category]);
+  assert.equal((await admin('PATCH', `/products/${wide.id}/category`, { categoryId: null })).status, 200);
+  assert.deepEqual((await request(secondOrigin, '/catalog/categories')).data, []);
+  assert.equal((await request(secondOrigin, '/catalog/products/wide')).status, 200);
+  assert.equal((await pool.query('SELECT revision FROM catalog_revision')).rows[0].revision, '3');
 
   const originalRedisPort = process.env.REDIS_PORT;
   process.env.REDIS_PORT = '1';

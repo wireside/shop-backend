@@ -63,6 +63,16 @@ export const adminAudit = pgTable('admin_audit', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const categories = pgTable('categories', {
+  id: uuid().defaultRandom().primaryKey(),
+  slug: text().notNull().unique('categories_slug_key'),
+  name: text().notNull(),
+}, (table) => [
+  check('categories_slug_check', sql`length(${table.slug}) <= 100 AND ${table.slug} ~ '^[a-z0-9]+(-[a-z0-9]+)*$'`),
+  check('categories_name_check', sql`${table.name} = btrim(${table.name}) AND length(${table.name}) BETWEEN 1 AND 80`),
+  uniqueIndex('categories_name_lower_idx').on(sql`lower(${table.name})`),
+]);
+
 export const products = pgTable('products', {
   id: uuid().defaultRandom().primaryKey(),
   slug: text().notNull().unique('products_slug_key'),
@@ -70,11 +80,13 @@ export const products = pgTable('products', {
   description: text().notNull(),
   imageUrl: text('image_url'),
   priceKopecks: integer('price_kopecks').notNull(),
+  categoryId: uuid('category_id').references(() => categories.id),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   check('products_slug_check', sql`${table.slug} ~ '^[a-z0-9]+(-[a-z0-9]+)*$'`),
   check('products_name_check', sql`btrim(${table.name}) <> ''`),
   check('products_price_kopecks_check', sql`${table.priceKopecks} > 0`),
+  index('products_category_idx').on(table.categoryId).where(sql`${table.categoryId} IS NOT NULL`),
 ]);
 
 export const productVariants = pgTable('product_variants', {

@@ -6,7 +6,7 @@ import { CsrfHeader, CurrentActor, EmployeeOnly, RequireAccess } from '../admin-
 import type { Actor } from '../database/audit';
 import { BadRequestResponse } from '../validation/bad-request.dto';
 import { uuidParamPipe } from '../validation/validation-exception';
-import { AdminProduct, AdminProductPage, PageQuery, ProductInput } from './catalog.dto';
+import { AdminProduct, AdminProductPage, PageQuery, ProductCategoryInput, ProductInput } from './catalog.dto';
 import { ProductsService } from './products.service';
 
 @ApiTags('Админка · товары')
@@ -28,7 +28,7 @@ export class AdminProductsController {
   @CsrfHeader()
   @ApiOperation({ summary: 'Создать товар и все варианты одной транзакцией' })
   @ApiCreatedResponse({ type: AdminProduct })
-  @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректные данные товара или дублирование размеров и артикулов' })
+  @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректные данные, неизвестная категория или дублирование размеров и артикулов' })
   @ApiConflictResponse({ description: 'Адрес товара или артикул уже используется' })
   create(@Body() input: ProductInput, @CurrentActor() actor: Actor) {
     return this.products.save(input, actor);
@@ -39,10 +39,21 @@ export class AdminProductsController {
   @CsrfHeader()
   @ApiOperation({ summary: 'Заменить данные товара и варианты до планирования выпуска' })
   @ApiOkResponse({ type: AdminProduct })
-  @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректные данные товара или дублирование размеров и артикулов' })
+  @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректные данные, неизвестная категория или дублирование размеров и артикулов' })
   @ApiNotFoundResponse({ description: 'Товар не найден' })
   @ApiConflictResponse({ description: 'Товар уже запланирован или опубликован, либо есть конфликт данных' })
   update(@Param('id', uuidParamPipe) id: string, @Body() input: ProductInput, @CurrentActor() actor: Actor) {
     return this.products.save(input, actor, id);
+  }
+
+  @Patch(':id/category')
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @CsrfHeader()
+  @ApiOperation({ summary: 'Назначить или снять категорию товара без изменения статуса выпуска' })
+  @ApiOkResponse({ type: AdminProduct })
+  @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректный идентификатор или неизвестная категория' })
+  @ApiNotFoundResponse({ description: 'Товар не найден' })
+  setCategory(@Param('id', uuidParamPipe) id: string, @Body() input: ProductCategoryInput, @CurrentActor() actor: Actor) {
+    return this.products.setCategory(id, input.categoryId, actor);
   }
 }

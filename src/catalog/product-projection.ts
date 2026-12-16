@@ -26,6 +26,7 @@ export const publicProductFields = {
 
 export const adminProductFields = {
   ...productFields,
+  categoryId: products.categoryId,
   releaseId: releases.id,
   releaseStatus: releases.status,
   variants: sql<VariantInput[]>`COALESCE((

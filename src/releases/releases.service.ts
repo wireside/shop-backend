@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { and, desc, eq, exists, inArray, isNull, lte, notExists, or, sql } from 'drizzle-orm';
+import { advanceCatalogRevision } from '../catalog/catalog-revision';
 import { PageQuery, pageResult } from '../catalog/catalog.dto';
 import { productFields, publicVariants } from '../catalog/product-projection';
 import { audit, type Actor } from '../database/audit';
 import { Database, type DatabaseTransaction } from '../database/database.module';
-import { catalogRevision, products, productVariants, releaseProducts, releasePublicationOutbox, releases } from '../database/schema';
+import { products, productVariants, releaseProducts, releasePublicationOutbox, releases } from '../database/schema';
 import { ReleaseInput, ReleasePreview } from './releases.dto';
 
 const releaseFields = {
@@ -195,8 +196,7 @@ export class ReleasesService {
       .where(eq(releases.id, id));
     await tx.update(releasePublicationOutbox).set({ processedAt: sql`clock_timestamp()` })
       .where(and(eq(releasePublicationOutbox.releaseId, id), isNull(releasePublicationOutbox.processedAt)));
-    await tx.update(catalogRevision).set({ revision: sql`${catalogRevision.revision} + 1` })
-      .where(eq(catalogRevision.singleton, true));
+    await advanceCatalogRevision(tx);
     await audit(tx, actor, 'release.published', id, { source });
   }
 }
