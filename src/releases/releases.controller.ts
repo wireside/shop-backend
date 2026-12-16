@@ -15,7 +15,7 @@ const releaseIdParam = { name: 'id', schema: { type: 'string', format: 'uuid' } 
 
 @ApiTags('Админка · выпуски')
 @Controller('admin/releases')
-@EmployeeOnly()
+@EmployeeOnly('manage_releases')
 export class ReleasesController {
   constructor(private readonly releases: ReleasesService) {}
 

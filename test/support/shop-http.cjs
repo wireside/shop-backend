@@ -21,7 +21,7 @@ async function request(origin, path, { method = 'GET', body, cookie, csrf, heade
   return { status: response.status, headers: response.headers, data };
 }
 
-async function isolatedShop(context, { trustProxy } = {}) {
+async function isolatedShop(context, { trustProxy, openApi = false } = {}) {
   const name = `shop_it_${randomUUID().replaceAll('-', '')}`;
   const keys = ['POSTGRES_DB', 'SESSION_SECRET', 'SESSION_SECURE', 'TRUST_PROXY', 'REDIS_HOST'];
   const previousEnvironment = keys.map(key => [key, process.env[key]]);
@@ -56,7 +56,7 @@ async function isolatedShop(context, { trustProxy } = {}) {
   await runner({ databaseUrl: postgresConfig(), dir: 'migrations', migrationsTable: 'pgmigrations', direction: 'up', log: () => {} });
 
   async function startApp() {
-    const app = await createApp(false);
+    const app = await createApp(openApi);
     apps.push(app);
     await app.listen(0, '127.0.0.1');
     return { app, origin: await app.getUrl() };
@@ -71,10 +71,10 @@ async function seedEmployee(pool, {
   active = true,
 } = {}) {
   const { rows: [employee] } = await pool.query(
-    'INSERT INTO employees (email, password_hash, active) VALUES ($1, $2, $3) RETURNING id, email',
+    "INSERT INTO employees (email, password_hash, active, role) VALUES ($1, $2, $3, 'admin') RETURNING id, email",
     [email, await hashPassword(password), active],
   );
-  return { employee, password };
+  return { employee: { ...employee, role: 'admin', permissions: ['manage_products', 'manage_releases', 'manage_staff'] }, password };
 }
 
 function sessionCookie(response) {

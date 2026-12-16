@@ -11,6 +11,7 @@ const idleMs = 8 * 60 * 60 * 1000;
 declare module 'express-session' {
   interface SessionData {
     employeeId?: string;
+    employeeVersion?: number;
     csrfToken: string;
     authenticatedUntil?: number;
   }
@@ -43,11 +44,12 @@ export function csrfToken(request: Request) {
   return request.session.csrfToken ??= randomBytes(32).toString('base64url');
 }
 
-export async function establishSession(request: Request, employeeId: string) {
+export async function establishSession(request: Request, employeeId: string, employeeVersion: number) {
   await new Promise<void>((resolve, reject) => {
     request.session.regenerate((error) => error ? reject(error) : resolve());
   });
   request.session.employeeId = employeeId;
+  request.session.employeeVersion = employeeVersion;
   request.session.authenticatedUntil = Date.now() + idleMs;
   const token = csrfToken(request);
   await new Promise<void>((resolve, reject) => {

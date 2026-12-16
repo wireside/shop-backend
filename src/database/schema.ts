@@ -1,7 +1,8 @@
+import { employeeRoles, staffRoles, type StaffPermission } from '../admin-auth/access';
 import { sql } from 'drizzle-orm';
 import {
   bigint, boolean, check, index, inet, integer, json, jsonb, pgTable, primaryKey,
-  text, timestamp, unique, uuid, varchar,
+  text, timestamp, unique, uniqueIndex, uuid, varchar,
 } from 'drizzle-orm/pg-core';
 
 export const employees = pgTable('employees', {
@@ -9,7 +10,36 @@ export const employees = pgTable('employees', {
   email: text().notNull().unique('employees_email_key'),
   passwordHash: text('password_hash').notNull(),
   active: boolean().notNull().default(true),
-}, (table) => [check('employees_email_check', sql`${table.email} = lower(${table.email})`)]);
+  role: text({ enum: employeeRoles }).notNull().default('employee'),
+  permissions: text().array().$type<StaffPermission[]>().notNull().default(sql`'{}'::text[]`),
+  sessionVersion: integer('session_version').notNull().default(0),
+}, (table) => [
+  check('employees_email_check', sql`${table.email} = lower(${table.email})`),
+  check('employees_role_check', sql`${table.role} IN ('super_user', 'admin', 'employee')`),
+  check('employees_permissions_check', sql`
+    ${table.permissions} <@ ARRAY['manage_products', 'manage_releases']::text[]
+    AND (${table.role} = 'employee' OR cardinality(${table.permissions}) = 0)
+  `),
+  check('employees_owner_active_check', sql`${table.role} <> 'super_user' OR ${table.active}`),
+  uniqueIndex('employees_single_owner_idx').on(table.role).where(sql`${table.role} = 'super_user'`),
+]);
+
+export const employeeInvitations = pgTable('employee_invitations', {
+  id: uuid().defaultRandom().primaryKey(),
+  email: text().notNull(),
+  role: text({ enum: staffRoles }).notNull(),
+  tokenHash: text('token_hash').notNull().unique('employee_invitations_token_hash_key'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdBy: uuid('created_by').notNull().references(() => employees.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  check('employee_invitations_email_check', sql`${table.email} = lower(${table.email})`),
+  check('employee_invitations_role_check', sql`${table.role} IN ('admin', 'employee')`),
+  uniqueIndex('employee_invitations_pending_email_idx').on(table.email)
+    .where(sql`${table.acceptedAt} IS NULL AND ${table.revokedAt} IS NULL`),
+]);
 
 export const adminSessions = pgTable('admin_sessions', {
   sid: varchar().primaryKey(),

@@ -2,7 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common
 import {
   ApiBadRequestResponse, ApiConflictResponse, ApiCreatedResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam, ApiTags,
 } from '@nestjs/swagger';
-import { CsrfHeader, CurrentActor, EmployeeOnly } from '../admin-auth/admin.guards';
+import { CsrfHeader, CurrentActor, EmployeeOnly, RequireAccess } from '../admin-auth/admin.guards';
 import type { Actor } from '../database/audit';
 import { BadRequestResponse } from '../validation/bad-request.dto';
 import { uuidParamPipe } from '../validation/validation-exception';
@@ -11,11 +11,12 @@ import { ProductsService } from './products.service';
 
 @ApiTags('Админка · товары')
 @Controller('admin/products')
-@EmployeeOnly()
+@EmployeeOnly('manage_products')
 export class AdminProductsController {
   constructor(private readonly products: ProductsService) {}
 
   @Get()
+  @RequireAccess('manage_products', 'manage_releases')
   @ApiOperation({ summary: 'Список товаров, включая черновики и варианты с остатками' })
   @ApiOkResponse({ type: AdminProductPage })
   @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректные параметры пагинации' })

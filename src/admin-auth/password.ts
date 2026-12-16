@@ -1,5 +1,7 @@
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 
+export const newPasswordMin = 15;
+export const newPasswordMax = 256;
 const cost = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
 const dummyHash = Buffer.alloc(48).toString('base64url');
 

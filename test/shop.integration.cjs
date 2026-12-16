@@ -63,8 +63,7 @@ test('employee session, complete publication, durable schedule and cache on Post
   });
   await redis.connect();
   const migration = { databaseUrl: postgresConfig(), dir: 'migrations', migrationsTable: 'pgmigrations', direction: 'up', log: () => {} };
-  assert.equal((await runner(migration)).length, 2);
-  assert.equal((await runner(migration)).length, 0);
+  assert.equal((await runner({ ...migration, count: 2 })).length, 2);
 
   const password = 'a long passphrase for this test';
   const email = 'staff@example.com';
@@ -72,6 +71,8 @@ test('employee session, complete publication, durable schedule and cache on Post
     'INSERT INTO employees (email, password_hash) VALUES ($1, $2) RETURNING id, email',
     [email, await hashPassword(password)],
   );
+  assert.equal((await runner(migration)).length, 1);
+  assert.equal((await runner(migration)).length, 0);
   async function startApp() {
     const app = await createApp(true);
     apps.push(app);
@@ -105,7 +106,7 @@ test('employee session, complete publication, durable schedule and cache on Post
 
   const session = await login(body, anonymous.data.csrfToken);
   assert.equal(session.status, 200);
-  assert.deepEqual(session.data.employee, employee);
+  assert.deepEqual(session.data.employee, { ...employee, role: 'admin', permissions: ['manage_products', 'manage_releases', 'manage_staff'] });
   const cookie = session.headers.get('set-cookie').split(';')[0];
   assert.notEqual(cookie, anonymousCookie);
   assert.notEqual(session.data.csrfToken, anonymous.data.csrfToken);

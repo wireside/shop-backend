@@ -12,11 +12,15 @@
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test test/*.test.cjs",
     "db:migrate": "node --env-file-if-exists=.env scripts/db-migrate.cjs",
-    "admin:create": "node --env-file-if-exists=.env dist/admin-auth/create-employee.js",
+    "admin:create": "npm run super-user:create",
     "worker": "node --env-file-if-exists=.env dist/worker.js",
-    "test:integration": "npm run build && node --env-file-if-exists=.env --test test/*.integration.cjs"
+    "test:integration": "npm run build && node --env-file-if-exists=.env --test test/*.integration.cjs",
+    "super-user:create": "node --env-file-if-exists=.env dist/admin-auth/create-super-user.js"
   },
   "dependencies": {
+    "@inquirer/confirm": "^8.0.0",
+    "@inquirer/input": "^7.0.0",
+    "@inquirer/password": "^7.0.0",
     "@nestjs/common": "^12.6.3",
     "@nestjs/core": "^12.6.3",
     "@nestjs/platform-express": "^12.6.3",

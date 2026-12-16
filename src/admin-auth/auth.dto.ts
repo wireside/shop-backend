@@ -2,6 +2,8 @@ import { ApiProperty, ApiSchema } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
 import { trimText } from '../validation/input';
+import { adminPermissions, employeeRoles, type AdminPermission, type EmployeeRole } from './access';
+import { newPasswordMax } from './password';
 
 @ApiSchema({ additionalProperties: false })
 export class LoginBody {
@@ -12,19 +14,27 @@ export class LoginBody {
   @MaxLength(254, { message: 'Адрес электронной почты должен содержать не более $constraint1 символов.' })
   email!: string;
 
-  @ApiProperty({ format: 'password', writeOnly: true, minLength: 1, maxLength: 256 })
+  @ApiProperty({ format: 'password', writeOnly: true, minLength: 1, maxLength: newPasswordMax })
   @IsString({ message: 'Введите пароль.' })
   @MinLength(1, { message: 'Введите пароль.' })
-  @MaxLength(256, { message: 'Пароль должен содержать не более $constraint1 символов.' })
+  @MaxLength(newPasswordMax, { message: 'Пароль должен содержать не более $constraint1 символов.' })
   password!: string;
 }
 
-export class Employee {
+export class EmployeeEmail {
+  @ApiProperty({ format: 'email' })
+  email!: string;
+}
+
+export class Employee extends EmployeeEmail {
   @ApiProperty({ format: 'uuid' })
   id!: string;
 
-  @ApiProperty({ format: 'email' })
-  email!: string;
+  @ApiProperty({ enum: employeeRoles })
+  role!: EmployeeRole;
+
+  @ApiProperty({ enum: adminPermissions, isArray: true, description: 'Действующие права сотрудника' })
+  permissions!: AdminPermission[];
 }
 
 export class SessionResponse {
