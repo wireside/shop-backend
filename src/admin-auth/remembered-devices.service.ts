@@ -6,7 +6,7 @@ import { Database } from '../database/database.module';
 import { adminRememberedDevices as devices, employees } from '../database/schema';
 import { employeeIdentity } from './access';
 import { AdminAuthConfig } from './auth-config';
-import { readDeviceCookie } from './session';
+import { readDeviceCookie, writeDeviceCookie } from './session';
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 const newToken = () => randomBytes(32).toString('base64url');
@@ -27,7 +27,7 @@ export class RememberedDevicesService {
       await tx.delete(devices).where(and(eq(devices.employeeId, employeeId), lte(devices.expiresAt, sql`now()`)));
       const [created] = await tx.insert(devices).values({
         employeeId, employeeVersion, tokenHash: hashToken(token),
-        expiresAt: new Date(Date.now() + this.config.rememberDeviceMs),
+        expiresAt: this.expiration(),
       }).returning({ id: devices.id, expiresAt: devices.expiresAt });
       return { ...created, token };
     });
@@ -47,12 +47,23 @@ export class RememberedDevicesService {
 
     const token = newToken();
     const previousTokenHash = hashToken(presented);
-    const [device] = await this.database.db.update(devices).set({ tokenHash: hashToken(token), previousTokenHash })
+    const [device] = await this.database.db.update(devices).set({
+      tokenHash: hashToken(token), previousTokenHash, expiresAt: this.expiration(),
+    })
       .where(and(eq(devices.id, found.deviceId), eq(devices.tokenHash, previousTokenHash), unexpired))
       .returning({ id: devices.id, expiresAt: devices.expiresAt });
     // A simultaneous request or a logout may already have consumed this token.
     if (!device) return null;
     return { employee: employeeIdentity(found.employee), sessionVersion: found.employee.sessionVersion, device: { ...device, token } };
+  }
+
+  async renew(request: Request, deviceId: string) {
+    const token = readDeviceCookie(request);
+    if (!token || !request.res) return;
+    const [device] = await this.database.db.update(devices).set({ expiresAt: this.expiration() })
+      .where(and(eq(devices.id, deviceId), eq(devices.tokenHash, hashToken(token)), unexpired))
+      .returning({ expiresAt: devices.expiresAt });
+    if (device) writeDeviceCookie(request.res, token, device.expiresAt);
   }
 
   async revoke(request: Request) {
@@ -66,6 +77,10 @@ export class RememberedDevicesService {
       hash ? eq(devices.tokenHash, hash) : undefined,
       hash ? eq(devices.previousTokenHash, hash) : undefined,
     ));
+  }
+
+  private expiration() {
+    return sql`clock_timestamp() + make_interval(secs => ${this.config.rememberDeviceMs / 1000})`;
   }
 
   private async find(token: string) {

@@ -54,6 +54,8 @@ test('documents input boundaries and HTTP 400 responses in OpenAPI', async (cont
   }
   assert.equal(schemas.LoginBody.properties.password.maxLength, 256);
   assert.equal(schemas.LoginBody.properties.password.writeOnly, true);
+  assert.equal(schemas.UpdateEmployeeBody.properties.revokeSessions.default, true);
+  assert.equal(schemas.InviteEmployeeBody.properties.rememberDevice, undefined);
   assert.equal(schemas.ProductInput.properties.priceKopecks.type, 'integer');
   assert.equal(schemas.ProductInput.properties.priceKopecks.maximum, 100_000_000);
   assert.equal(schemas.ProductInput.properties.variants.maxItems, 30);

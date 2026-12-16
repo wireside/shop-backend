@@ -6,7 +6,6 @@ import {
 import type { Request, Response } from 'express';
 import { BadRequestResponse } from '../validation/bad-request.dto';
 import { type AdminRequest, CsrfGuard, CsrfHeader } from './admin.guards';
-import { AdminAuthConfig } from './auth-config';
 import { EmployeeEmail, LoginBody, SessionResponse } from './auth.dto';
 import { AuthService } from './auth.service';
 import { RememberedDevicesService } from './remembered-devices.service';
@@ -23,7 +22,6 @@ export class AuthController {
     private readonly auth: AuthService,
     private readonly staff: StaffService,
     private readonly devices: RememberedDevicesService,
-    private readonly config: AdminAuthConfig,
   ) {}
 
   @Get('session')
@@ -51,7 +49,7 @@ export class AuthController {
     await this.devices.revoke(request);
     const device = body.rememberDevice ? await this.devices.issue(employee.id, sessionVersion) : undefined;
     if (body.rememberDevice && !device) throw new UnauthorizedException('Доступ изменился. Войдите снова');
-    const token = await establishSession(request, employee.id, sessionVersion, this.config, device ?? undefined);
+    const token = await establishSession(request, employee.id, sessionVersion, device?.id);
     if (device) writeDeviceCookie(response, device.token, device.expiresAt);
     else if (hadDeviceCookie) clearDeviceCookie(response);
     return { employee, csrfToken: token, canRestore: false };
@@ -62,7 +60,7 @@ export class AuthController {
   @UseGuards(CsrfGuard)
   @CsrfHeader()
   @ApiCookieAuth(rememberedDeviceCookie)
-  @ApiOperation({ summary: 'Восстановить сессию на запомненном устройстве и заменить ключ устройства' })
+  @ApiOperation({ summary: 'Восстановить сессию, заменить ключ запомненного устройства и продлить его срок' })
   @ApiOkResponse({ type: SessionResponse })
   @ApiUnauthorizedResponse({ description: 'Устройство не запомнено, ключ истёк или доступ отозван' })
   async restore(
@@ -74,7 +72,7 @@ export class AuthController {
     const restored = await this.devices.restore(request);
     if (!restored) throw new UnauthorizedException('Не удалось восстановить сессию. Войдите снова');
     const { employee, sessionVersion, device } = restored;
-    const token = await establishSession(request, employee.id, sessionVersion, this.config, device);
+    const token = await establishSession(request, employee.id, sessionVersion, device.id);
     writeDeviceCookie(response, device.token, device.expiresAt);
     return { employee, csrfToken: token, canRestore: false };
   }

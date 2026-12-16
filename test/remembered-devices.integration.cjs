@@ -36,9 +36,9 @@ function restore(origin, challenge) {
   return request(origin, '/admin/auth/restore', { ...challenge, method: 'POST' });
 }
 
-test('verified requests roll the configured idle deadline while the absolute deadline remains fixed', async context => {
+test('verified requests roll the configured session lifetime and cannot restore an expired ordinary session', async context => {
   const { pool, startApp } = await isolatedShop(context, {
-    env: { ADMIN_SESSION_IDLE_SECONDS: '45', ADMIN_SESSION_MAX_SECONDS: '100' },
+    env: { ADMIN_SESSION_SECONDS: '45' },
   });
   const { origin } = await startApp();
   const account = await seedEmployee(pool);
@@ -50,8 +50,7 @@ test('verified requests roll the configured idle deadline while the absolute dea
   )).rows[0];
   const initial = await state();
   assert.ok(initial.ttl >= 43 && initial.ttl <= 46, `initial store TTL: ${initial.ttl}`);
-  assert.ok(initial.sess.authenticatedUntil - Date.now() >= 98_000);
-  assert.ok(initial.sess.authenticatedUntil - Date.now() <= 100_000);
+  assert.equal(initial.sess.authenticatedUntil, undefined);
 
   await pool.query("UPDATE admin_sessions SET expire = (now() AT TIME ZONE 'UTC') + interval '12 seconds' WHERE sess->>'csrfToken' = $1", [session.csrf]);
   const checked = await request(origin, '/admin/auth/session', session);
@@ -60,22 +59,13 @@ test('verified requests roll the configured idle deadline while the absolute dea
   assert.ok(sessionHeaders(checked));
   const renewed = await state();
   assert.ok(renewed.ttl >= 43 && renewed.ttl <= 46, `renewed store TTL: ${renewed.ttl}`);
-  assert.equal(renewed.sess.authenticatedUntil, initial.sess.authenticatedUntil);
-
-  await pool.query(
-    "UPDATE admin_sessions SET sess = jsonb_set(sess::jsonb, '{authenticatedUntil}', to_jsonb($2::bigint))::json WHERE sess->>'csrfToken' = $1",
-    [session.csrf, Date.now() + 10_000],
-  );
-  assert.equal((await request(origin, '/admin/products', session)).status, 200);
-  const capped = await state();
-  assert.ok(capped.ttl <= 11, `capped store TTL: ${capped.ttl}`);
   await expireSession(pool, session);
   const expired = await request(origin, '/admin/auth/session', session);
   assert.equal(expired.data.employee, null);
   assert.equal(expired.data.canRestore, false);
 });
 
-test('remembered devices restore across replicas with a single-use key and a configured fixed lifetime', async context => {
+test('remembered devices restore across replicas with a single-use key and a configurable rolling lifetime', async context => {
   const rememberSeconds = 7200;
   const { pool, startApp } = await isolatedShop(context, {
     openApi: true, env: { ADMIN_REMEMBER_DEVICE_SECONDS: String(rememberSeconds) },
@@ -99,9 +89,12 @@ test('remembered devices restore across replicas with a single-use key and a con
   assert.ok(saved.token_hash !== first.device.split('=')[1]);
 
   await expireSession(pool, first);
+  await pool.query("UPDATE admin_remembered_devices SET expires_at = now() + interval '1 minute' WHERE id = $1", [saved.id]);
+  const beforeRestore = await savedDevice(first.device);
   const [a, b] = await Promise.all([getChallenge(origin, first.device), getChallenge(replica, first.device)]);
   assert.equal(a.canRestore, true);
   assert.equal(b.canRestore, true);
+  assert.deepEqual((await savedDevice(first.device)).expires_at, beforeRestore.expires_at);
   assert.equal((await restore(origin, { cookie: a.cookie })).status, 403);
   const attempts = await Promise.all([restore(origin, a), restore(replica, b)]);
   assert.deepEqual(attempts.map(result => result.status).sort(), [200, 401]);
@@ -112,13 +105,20 @@ test('remembered devices restore across replicas with a single-use key and a con
   assert.notEqual(deviceCookie(success), first.device);
   assert.notEqual(success.data.csrfToken, first.csrf);
   const rotated = await savedDevice(deviceCookie(success));
-  assert.deepEqual([rotated.id, rotated.expires_at], [saved.id, saved.expires_at]);
+  assert.equal(rotated.id, saved.id);
+  assert.ok(Math.abs(rotated.expires_at.getTime() - Date.now() - rememberSeconds * 1000) < 5000);
 
   const old = await getChallenge(origin, first.device);
   assert.equal(old.canRestore, false);
   assert.equal((await restore(origin, old)).status, 401);
   const active = { cookie: sessionCookie(success), csrf: success.data.csrfToken };
-  assert.equal((await request(origin, '/admin/products', active)).status, 200);
+  await pool.query("UPDATE admin_remembered_devices SET expires_at = now() + interval '1 minute' WHERE id = $1", [rotated.id]);
+  const checked = await request(origin, '/admin/products', {
+    ...active, cookie: active.cookie + '; ' + deviceCookie(success),
+  });
+  assert.equal(checked.status, 200);
+  assert.equal(deviceCookie(checked), deviceCookie(success));
+  assert.ok(Math.abs((await savedDevice(deviceCookie(success))).expires_at.getTime() - Date.now() - rememberSeconds * 1000) < 5000);
   assert.equal((await request(replica, '/admin/products', second)).status, 200);
 
   // A logout sent with the immediately replaced token still revokes the device.
@@ -140,7 +140,7 @@ test('remembered devices restore across replicas with a single-use key and a con
   assert.equal(spec.components.schemas.LoginBody.properties.rememberDevice.type, 'boolean');
 });
 
-test('logout revokes only the current device and staff changes revoke all remembered and ordinary sessions', async context => {
+test('staff can preserve sessions when changing rights, while logout and disabling revoke access', async context => {
   const { pool, startApp } = await isolatedShop(context);
   const { origin } = await startApp();
   const owner = await seedEmployee(pool, { email: 'owner@example.com' });
@@ -167,6 +167,18 @@ test('logout revokes only the current device and staff changes revoke all rememb
   assert.equal((await request(origin, '/admin/products', second)).status, 200);
 
   const third = await signIn(origin, staff, true);
+  const updateStaff = (body) => request(origin, `/admin/staff/${staff.employee.id}`, {
+    ...ownerSession, method: 'PATCH', body,
+  });
+  const permissions = ['manage_products', 'manage_releases'];
+  assert.equal((await updateStaff({ role: 'employee', active: true, permissions, revokeSessions: 'false' })).status, 400);
+  const retained = await updateStaff({ role: 'employee', active: true, permissions, revokeSessions: false });
+  assert.equal(retained.status, 200);
+  for (const session of [second, third, ordinary]) {
+    assert.equal((await request(origin, '/admin/releases', session)).status, 200);
+    assert.equal((await request(origin, '/admin/staff', session)).status, 403);
+  }
+  assert.equal((await getChallenge(origin, second.device)).canRestore, true);
   const changed = await request(origin, `/admin/staff/${staff.employee.id}`, {
     ...ownerSession, method: 'PATCH', body: { role: 'employee', permissions: ['manage_releases'], active: true },
   });
@@ -179,4 +191,16 @@ test('logout revokes only the current device and staff changes revoke all rememb
   const signedInAgain = await signIn(origin, staff, true);
   assert.equal((await request(origin, '/admin/releases', signedInAgain)).status, 200);
   assert.equal((await request(origin, '/admin/categories', signedInAgain)).status, 403);
+
+  for (const active of [false, true]) {
+    assert.equal((await updateStaff({
+      role: 'employee', permissions: ['manage_releases'], active, revokeSessions: false,
+    })).status, 200);
+    assert.equal((await request(origin, '/admin/releases', signedInAgain)).status, 401);
+    assert.equal((await getChallenge(origin, signedInAgain.device)).canRestore, false);
+  }
+  const { rows } = await pool.query(
+    "SELECT details->'sessionsRevoked' AS revoked FROM admin_audit WHERE event = 'employee.access_updated' ORDER BY id",
+  );
+  assert.deepEqual(rows.map(({ revoked }) => revoked), [false, true, true, true]);
 });

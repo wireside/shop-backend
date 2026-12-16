@@ -1,5 +1,5 @@
-import { ApiProperty, ApiSchema, OmitType } from '@nestjs/swagger';
-import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional, ApiSchema, OmitType } from '@nestjs/swagger';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsString, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import { staffPermissions, staffRoles, type StaffPermission, type StaffRole } from './access';
 import { Employee, LoginBody } from './auth.dto';
 import { newPasswordMax, newPasswordMin } from './password';
@@ -7,7 +7,7 @@ import { newPasswordMax, newPasswordMin } from './password';
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 
 @ApiSchema({ additionalProperties: false })
-export class InviteEmployeeBody extends OmitType(LoginBody, ['password'] as const) {
+export class InviteEmployeeBody extends OmitType(LoginBody, ['password', 'rememberDevice'] as const) {
   @ApiProperty({ enum: staffRoles })
   @IsIn(staffRoles, { message: 'Выберите роль сотрудника или администратора.' })
   role!: StaffRole;
@@ -29,6 +29,11 @@ export class UpdateEmployeeBody {
   @ApiProperty()
   @IsBoolean({ message: 'Укажите, активна ли учётная запись.' })
   active!: boolean;
+
+  @ApiPropertyOptional({ default: true, description: 'Завершить сессии на всех устройствах при изменении роли или прав' })
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean({ message: 'Укажите, нужно ли завершить действующие сессии.' })
+  revokeSessions?: boolean;
 }
 
 @ApiSchema({ additionalProperties: false })

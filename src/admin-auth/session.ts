@@ -14,7 +14,7 @@ declare module 'express-session' {
     employeeId?: string;
     employeeVersion?: number;
     csrfToken: string;
-    authenticatedUntil?: number;
+    authenticatedUntil?: number; // Absolute deadline on sessions issued by older versions.
     rememberedDeviceId?: string;
   }
 }
@@ -42,7 +42,7 @@ export function adminSession(database: Database, config: AdminAuthConfig) {
     resave: false,
     rolling: true,
     saveUninitialized: false,
-    cookie: { ...adminCookieOptions(), maxAge: config.idleMs },
+    cookie: { ...adminCookieOptions(), maxAge: config.sessionMs },
   });
 }
 
@@ -69,27 +69,19 @@ export async function establishSession(
   request: Request,
   employeeId: string,
   employeeVersion: number,
-  config: AdminAuthConfig,
-  device?: { id: string; expiresAt: Date },
+  rememberedDeviceId?: string,
 ) {
   await new Promise<void>((resolve, reject) => {
     request.session.regenerate((error) => error ? reject(error) : resolve());
   });
   request.session.employeeId = employeeId;
   request.session.employeeVersion = employeeVersion;
-  request.session.authenticatedUntil = Math.min(Date.now() + config.maxSessionMs, device?.expiresAt.getTime() ?? Infinity);
-  request.session.rememberedDeviceId = device?.id;
-  renewSessionCookie(request, config);
+  request.session.rememberedDeviceId = rememberedDeviceId;
   const token = csrfToken(request);
   await new Promise<void>((resolve, reject) => {
     request.session.save((error) => error ? reject(error) : resolve());
   });
   return token;
-}
-
-export function renewSessionCookie(request: Request, config: AdminAuthConfig) {
-  const remaining = (request.session.authenticatedUntil ?? 0) - Date.now();
-  request.session.cookie.maxAge = Math.max(0, Math.min(config.idleMs, remaining));
 }
 
 export async function destroySession(request: Request, response: Response) {

@@ -38,29 +38,33 @@ export class StaffService {
   }
 
   async update(id: string, input: UpdateEmployeeBody, actor: Actor) {
+    const { role, active, revokeSessions = true } = input;
     if (id === actor.employeeId) throw new ForbiddenException('Нельзя изменить собственный доступ');
     return this.database.transaction(async (tx) => {
       const records = await tx.select().from(employees)
         .where(inArray(employees.id, [actor.employeeId, id])).orderBy(employees.id).for('update');
       const manager = records.find(employee => employee.id === actor.employeeId);
-      requireManager(manager, input.role);
+      requireManager(manager, role);
       const employee = records.find(record => record.id === id);
       if (!employee) throw new NotFoundException('Сотрудник не найден');
       if (employee.role === 'super_user') throw new ForbiddenException('Доступ владельца защищён');
       requireManager(manager, employee.role);
 
-      if (input.role === 'admin' && input.permissions.length) {
+      if (role === 'admin' && input.permissions.length) {
         throw new BadRequestException('Для администратора действуют все права');
       }
       const permissions = [...input.permissions].sort();
-      if (employee.role === input.role && employee.active === input.active &&
+      if (employee.role === role && employee.active === active &&
           permissions.join(',') === [...employee.permissions].sort().join(',')) return staffMember(employee);
 
+      const sessionsRevoked = revokeSessions || employee.active !== active;
       const [updated] = await tx.update(employees).set({
-        ...input, permissions, sessionVersion: sql`${employees.sessionVersion} + 1`,
+        role, active, permissions,
+        sessionVersion: sessionsRevoked ? sql`${employees.sessionVersion} + 1` : employee.sessionVersion,
       }).where(eq(employees.id, id)).returning();
-      await tx.delete(adminRememberedDevices).where(eq(adminRememberedDevices.employeeId, id));
+      if (sessionsRevoked) await tx.delete(adminRememberedDevices).where(eq(adminRememberedDevices.employeeId, id));
       await audit(tx, actor, 'employee.access_updated', id, {
+        sessionsRevoked,
         before: { role: employee.role, permissions: employee.permissions, active: employee.active },
         after: { role: updated.role, permissions: updated.permissions, active: updated.active },
       });

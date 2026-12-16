@@ -7,15 +7,20 @@ import { employeeIdentity } from './access';
 import { AdminAuthConfig } from './auth-config';
 import { LoginBody } from './auth.dto';
 import { verifyPassword } from './password';
-import { renewSessionCookie } from './session';
+import { RememberedDevicesService } from './remembered-devices.service';
 
 @Injectable()
 export class AuthService {
-  constructor(private readonly database: Database, private readonly config: AdminAuthConfig) {}
+  constructor(
+    private readonly database: Database,
+    private readonly config: AdminAuthConfig,
+    private readonly devices: RememberedDevicesService,
+  ) {}
 
   async employee(request: Request) {
     const { employeeId, employeeVersion = 0, authenticatedUntil, rememberedDeviceId } = request.session;
-    if (!employeeId || !authenticatedUntil || authenticatedUntil <= Date.now()) return null;
+    const legacyDeadline = authenticatedUntil ?? Infinity;
+    if (!employeeId || legacyDeadline <= Date.now()) return null;
 
     const db = this.database.db;
     const device = rememberedDeviceId ? db.select({ id: adminRememberedDevices.id })
@@ -28,9 +33,10 @@ export class AuthService {
       id: employees.id, email: employees.email, role: employees.role, permissions: employees.permissions,
     }).from(employees).where(and(eq(employees.id, employeeId), eq(employees.active, true),
       eq(employees.sessionVersion, employeeVersion), device && exists(device)));
-    if (!employee || authenticatedUntil <= Date.now()) return null;
+    if (!employee || legacyDeadline <= Date.now()) return null;
 
-    renewSessionCookie(request, this.config);
+    request.session.cookie.maxAge = Math.min(this.config.sessionMs, legacyDeadline - Date.now());
+    if (rememberedDeviceId) await this.devices.renew(request, rememberedDeviceId);
     return employeeIdentity(employee);
   }
 
