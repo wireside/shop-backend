@@ -15,7 +15,7 @@ declare module 'express-session' {
     employeeVersion?: number;
     csrfToken: string;
     authenticatedUntil?: number; // Absolute deadline on sessions issued by older versions.
-    rememberedDeviceId?: string;
+    deviceId?: string;
   }
 }
 
@@ -69,14 +69,14 @@ export async function establishSession(
   request: Request,
   employeeId: string,
   employeeVersion: number,
-  rememberedDeviceId?: string,
+  deviceId: string,
 ) {
   await new Promise<void>((resolve, reject) => {
     request.session.regenerate((error) => error ? reject(error) : resolve());
   });
   request.session.employeeId = employeeId;
   request.session.employeeVersion = employeeVersion;
-  request.session.rememberedDeviceId = rememberedDeviceId;
+  request.session.deviceId = deviceId;
   const token = csrfToken(request);
   await new Promise<void>((resolve, reject) => {
     request.session.save((error) => error ? reject(error) : resolve());

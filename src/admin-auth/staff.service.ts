@@ -4,7 +4,7 @@ import { and, desc, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { PageQuery, pageResult } from '../catalog/catalog.dto';
 import { Actor, audit } from '../database/audit';
 import { Database, DatabaseTransaction } from '../database/database.module';
-import { adminRememberedDevices, employeeInvitations, employees } from '../database/schema';
+import { adminDevices, employeeInvitations, employees } from '../database/schema';
 import { employeeIdentity, type StaffRole } from './access';
 import { lockEmployeeEmail } from './employee-lock';
 import { hashPassword } from './password';
@@ -62,7 +62,7 @@ export class StaffService {
         role, active, permissions,
         sessionVersion: sessionsRevoked ? sql`${employees.sessionVersion} + 1` : employee.sessionVersion,
       }).where(eq(employees.id, id)).returning();
-      if (sessionsRevoked) await tx.delete(adminRememberedDevices).where(eq(adminRememberedDevices.employeeId, id));
+      if (sessionsRevoked) await tx.delete(adminDevices).where(eq(adminDevices.employeeId, id));
       await audit(tx, actor, 'employee.access_updated', id, {
         sessionsRevoked,
         before: { role: employee.role, permissions: employee.permissions, active: employee.active },

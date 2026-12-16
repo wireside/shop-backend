@@ -8,7 +8,7 @@ import { BadRequestResponse } from '../validation/bad-request.dto';
 import { type AdminRequest, CsrfGuard, CsrfHeader } from './admin.guards';
 import { EmployeeEmail, LoginBody, SessionResponse } from './auth.dto';
 import { AuthService } from './auth.service';
-import { RememberedDevicesService } from './remembered-devices.service';
+import { AdminDevicesService } from './admin-devices.service';
 import { AcceptInvitationBody } from './staff.dto';
 import { StaffService } from './staff.service';
 import {
@@ -21,7 +21,7 @@ export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly staff: StaffService,
-    private readonly devices: RememberedDevicesService,
+    private readonly devices: AdminDevicesService,
   ) {}
 
   @Get('session')
@@ -46,11 +46,11 @@ export class AuthController {
   ): Promise<SessionResponse> {
     const { employee, sessionVersion } = await this.auth.verifyCredentials(body, request.ip ?? '0.0.0.0');
     const hadDeviceCookie = !!readDeviceCookie(request);
-    await this.devices.revoke(request);
-    const device = body.rememberDevice ? await this.devices.issue(employee.id, sessionVersion) : undefined;
-    if (body.rememberDevice && !device) throw new UnauthorizedException('Доступ изменился. Войдите снова');
-    const token = await establishSession(request, employee.id, sessionVersion, device?.id);
-    if (device) writeDeviceCookie(response, device.token, device.expiresAt);
+    await this.devices.revokeCurrent(request);
+    const device = await this.devices.issue(request, employee.id, sessionVersion, body.rememberDevice ?? false);
+    if (!device) throw new UnauthorizedException('Доступ изменился. Войдите снова');
+    const token = await establishSession(request, employee.id, sessionVersion, device.id);
+    if (device.token) writeDeviceCookie(response, device.token, device.expiresAt);
     else if (hadDeviceCookie) clearDeviceCookie(response);
     return { employee, csrfToken: token, canRestore: false };
   }
@@ -97,7 +97,7 @@ export class AuthController {
   @ApiOperation({ summary: 'Завершить сессию и отозвать запоминание текущего устройства' })
   @ApiNoContentResponse({ description: 'Сессия и запоминание устройства отозваны' })
   async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
-    await this.devices.revoke(request);
+    await this.devices.revokeCurrent(request);
     clearDeviceCookie(response);
     await destroySession(request, response);
   }

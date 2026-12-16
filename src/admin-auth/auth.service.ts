@@ -1,42 +1,36 @@
 import { HttpException, HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
-import { and, eq, exists, gt, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Request } from 'express';
 import { Database } from '../database/database.module';
-import { adminLoginLimits, adminRememberedDevices, employees } from '../database/schema';
+import { adminLoginLimits, employees } from '../database/schema';
 import { employeeIdentity } from './access';
 import { AdminAuthConfig } from './auth-config';
 import { LoginBody } from './auth.dto';
 import { verifyPassword } from './password';
-import { RememberedDevicesService } from './remembered-devices.service';
+import { AdminDevicesService } from './admin-devices.service';
 
 @Injectable()
 export class AuthService {
   constructor(
     private readonly database: Database,
     private readonly config: AdminAuthConfig,
-    private readonly devices: RememberedDevicesService,
+    private readonly devices: AdminDevicesService,
   ) {}
 
   async employee(request: Request) {
-    const { employeeId, employeeVersion = 0, authenticatedUntil, rememberedDeviceId } = request.session;
+    const { employeeId, employeeVersion = 0, authenticatedUntil, deviceId } = request.session;
     const legacyDeadline = authenticatedUntil ?? Infinity;
-    if (!employeeId || legacyDeadline <= Date.now()) return null;
+    if (!employeeId || !deviceId || legacyDeadline <= Date.now()) return null;
 
     const db = this.database.db;
-    const device = rememberedDeviceId ? db.select({ id: adminRememberedDevices.id })
-      .from(adminRememberedDevices)
-      .where(and(eq(adminRememberedDevices.id, rememberedDeviceId),
-        eq(adminRememberedDevices.employeeId, employees.id),
-        eq(adminRememberedDevices.employeeVersion, employees.sessionVersion),
-        gt(adminRememberedDevices.expiresAt, sql`clock_timestamp()`))) : undefined;
     const [employee] = await db.select({
       id: employees.id, email: employees.email, role: employees.role, permissions: employees.permissions,
     }).from(employees).where(and(eq(employees.id, employeeId), eq(employees.active, true),
-      eq(employees.sessionVersion, employeeVersion), device && exists(device)));
+      eq(employees.sessionVersion, employeeVersion)));
     if (!employee || legacyDeadline <= Date.now()) return null;
 
     request.session.cookie.maxAge = Math.min(this.config.sessionMs, legacyDeadline - Date.now());
-    if (rememberedDeviceId) await this.devices.renew(request, rememberedDeviceId);
+    if (!await this.devices.touch(request, deviceId, employeeId, employeeVersion)) return null;
     return employeeIdentity(employee);
   }
 

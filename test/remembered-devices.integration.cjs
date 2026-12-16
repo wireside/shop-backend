@@ -79,7 +79,7 @@ test('remembered devices restore across replicas with a single-use key and a con
   assert.match(deviceHeader(first.response), /Path=\/api\/admin.*HttpOnly.*SameSite=Lax/);
   assert.notEqual(first.device, second.device);
   const savedDevice = async cookie => (await pool.query(
-    'SELECT id, token_hash, expires_at FROM admin_remembered_devices WHERE token_hash = $1',
+    'SELECT id, token_hash, expires_at FROM admin_devices WHERE token_hash = $1',
     [hash(cookie)],
   )).rows[0];
   const saved = await savedDevice(first.device);
@@ -89,7 +89,7 @@ test('remembered devices restore across replicas with a single-use key and a con
   assert.ok(saved.token_hash !== first.device.split('=')[1]);
 
   await expireSession(pool, first);
-  await pool.query("UPDATE admin_remembered_devices SET expires_at = now() + interval '1 minute' WHERE id = $1", [saved.id]);
+  await pool.query("UPDATE admin_devices SET expires_at = now() + interval '1 minute' WHERE id = $1", [saved.id]);
   const beforeRestore = await savedDevice(first.device);
   const [a, b] = await Promise.all([getChallenge(origin, first.device), getChallenge(replica, first.device)]);
   assert.equal(a.canRestore, true);
@@ -112,7 +112,7 @@ test('remembered devices restore across replicas with a single-use key and a con
   assert.equal(old.canRestore, false);
   assert.equal((await restore(origin, old)).status, 401);
   const active = { cookie: sessionCookie(success), csrf: success.data.csrfToken };
-  await pool.query("UPDATE admin_remembered_devices SET expires_at = now() + interval '1 minute' WHERE id = $1", [rotated.id]);
+  await pool.query("UPDATE admin_devices SET expires_at = now() + interval '1 minute' WHERE id = $1", [rotated.id]);
   const checked = await request(origin, '/admin/products', {
     ...active, cookie: active.cookie + '; ' + deviceCookie(success),
   });
@@ -127,7 +127,7 @@ test('remembered devices restore across replicas with a single-use key and a con
   assert.equal((await getChallenge(origin, deviceCookie(success))).canRestore, false);
   assert.equal((await request(replica, '/admin/products', second)).status, 200);
 
-  await pool.query("UPDATE admin_remembered_devices SET expires_at = now() - interval '1 second' WHERE id = $1",
+  await pool.query("UPDATE admin_devices SET expires_at = now() - interval '1 second' WHERE id = $1",
     [(await savedDevice(second.device)).id]);
   assert.equal((await getChallenge(origin, second.device)).canRestore, false);
   assert.equal((await restore(origin, await getChallenge(origin, second.device))).status, 401);
@@ -187,7 +187,7 @@ test('staff can preserve sessions when changing rights, while logout and disabli
     assert.equal((await request(origin, '/admin/products', device)).status, 401);
     assert.equal((await getChallenge(origin, device.device)).canRestore, false);
   }
-  assert.equal((await pool.query('SELECT FROM admin_remembered_devices WHERE employee_id = $1', [staff.employee.id])).rowCount, 0);
+  assert.equal((await pool.query('SELECT FROM admin_devices WHERE employee_id = $1', [staff.employee.id])).rowCount, 0);
   const signedInAgain = await signIn(origin, staff, true);
   assert.equal((await request(origin, '/admin/releases', signedInAgain)).status, 200);
   assert.equal((await request(origin, '/admin/categories', signedInAgain)).status, 403);

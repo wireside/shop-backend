@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import { audit } from '../database/audit';
 import type { Database, DatabaseTransaction } from '../database/database.module';
-import { adminRememberedDevices, employees } from '../database/schema';
+import { adminDevices, employees } from '../database/schema';
 import { lockEmployeeEmail } from './employee-lock';
 import { hashPassword, verifyPassword } from './password';
 
@@ -31,7 +31,7 @@ export async function configureOwner(database: Database, email: string, password
       await tx.update(employees).set({
         role: 'super_user', permissions: [], sessionVersion: sql`${employees.sessionVersion} + 1`,
       }).where(eq(employees.id, current.id));
-      await tx.delete(adminRememberedDevices).where(eq(adminRememberedDevices.employeeId, current.id));
+      await tx.delete(adminDevices).where(eq(adminDevices.employeeId, current.id));
       employeeId = current.id;
     } else {
       const [created] = await tx.insert(employees).values({
