@@ -92,34 +92,6 @@ test('session checks and protected requests renew the cookie, PostgreSQL session
   assert.equal(expired.data.canRestore, false);
 });
 
-test('the first authorized request upgrades a still-valid legacy session to rolling expiry', async context => {
-  const { pool, startApp } = await isolatedShop(context, { env: { ADMIN_SESSION_SECONDS: '60' } });
-  const { origin } = await startApp();
-  const account = await seedEmployee(pool);
-  const session = await signIn(origin, account);
-  const legacyDeadline = Date.now() + 15_000;
-  await pool.query(
-    `UPDATE admin_sessions
-     SET sess = jsonb_set(sess::jsonb, '{authenticatedUntil}', to_jsonb($1::bigint))::json,
-         expire = to_timestamp($1::double precision / 1000) AT TIME ZONE 'UTC'
-     WHERE sess->>'csrfToken' = $2`,
-    [legacyDeadline, session.csrf],
-  );
-
-  const response = await request(origin, '/admin/products', session);
-  assert.equal(response.status, 200);
-  assert.equal(sessionCookie(response), session.cookie);
-  const expires = Date.parse(sessionHeaders(response).match(/Expires=([^;]+)/)[1]);
-  assert.ok(expires > legacyDeadline + 30_000, 'browser cookie must advance past the old deadline');
-  const { rows: [stored] } = await pool.query(
-    `SELECT sess->>'authenticatedUntil' AS legacy_deadline, expire AT TIME ZONE 'UTC' AS expires
-     FROM admin_sessions WHERE sess->>'csrfToken' = $1`,
-    [session.csrf],
-  );
-  assert.equal(stored.legacy_deadline, null);
-  assert.ok(stored.expires.getTime() > legacyDeadline + 30_000);
-});
-
 test('remembered devices restore across replicas with a single-use key and a configurable rolling lifetime', async context => {
   const rememberSeconds = 7200;
   const { pool, startApp } = await isolatedShop(context, {

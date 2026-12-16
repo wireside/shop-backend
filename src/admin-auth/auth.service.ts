@@ -29,11 +29,8 @@ export class AuthService {
       eq(employees.sessionVersion, employeeVersion)));
     if (!employee || legacyDeadline <= Date.now()) return null;
 
+    request.session.cookie.maxAge = Math.min(this.config.sessionMs, legacyDeadline - Date.now());
     if (!await this.devices.touch(request, deviceId, employeeId, employeeVersion)) return null;
-
-    // Upgrade only an authenticated, still-valid legacy session.
-    delete request.session.authenticatedUntil;
-    request.session.cookie.maxAge = this.config.sessionMs;
     return employeeIdentity(employee);
   }
 
