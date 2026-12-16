@@ -1,12 +1,16 @@
 import { ApiProperty, ApiPropertyOptional, ApiSchema, PartialType } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsInt, IsObject, IsString, IsUrl, IsUUID, Matches,
+  ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsInt, IsObject, IsString, IsUrl, IsUUID, Matches,
   Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { nullCharacterError, textWithoutNull, trimText } from '../validation/input';
 
 export const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const maxProductImages = 8;
+const productImageUrlOptions = {
+  protocols: ['https'], require_protocol: true, disallow_auth: true, allow_protocol_relative_urls: false,
+};
 const skuPattern = /^[A-Z0-9][A-Z0-9._-]{0,63}$/;
 const parseDecimal = ({ value }: { value: unknown }) =>
   typeof value === 'string' && /^[0-9]+$/.test(value) ? Number(value) : value;
@@ -72,17 +76,31 @@ export class ProductInput extends PartialType(ProductCategoryInput) {
 
   @ApiPropertyOptional({
     nullable: true, type: String, format: 'uri', maxLength: 2048, example: 'https://cdn.example.com/jeans.jpg',
-    description: 'HTTPS-ссылка без учётных данных',
+    description: 'Одиночная HTTPS-ссылка. Если передан imageUrls, используется массив.',
   })
   @ValidateIf((_object, value) => value !== null && value !== undefined)
   @IsString({ message: 'Укажите HTTPS-ссылку на фото.' })
   @MaxLength(2048, { message: 'Ссылка на фото должна содержать не более $constraint1 символов.' })
   @Matches(textWithoutNull, nullCharacterError('Ссылка на фото'))
   @IsUrl(
-    { protocols: ['https'], require_protocol: true, disallow_auth: true, allow_protocol_relative_urls: false },
+    productImageUrlOptions,
     { message: 'Укажите HTTPS-ссылку на фото без логина и пароля.' },
   )
   imageUrl?: string | null;
+
+  @ApiPropertyOptional({
+    type: 'array', maxItems: maxProductImages, uniqueItems: true,
+    items: { type: 'string', format: 'uri', maxLength: 2048, pattern: textWithoutNull.source },
+    description: 'HTTPS-ссылки в порядке показа. Первая служит обложкой. Пустой список очищает фотографии.',
+  })
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsArray({ message: 'Передайте фотографии списком HTTPS-ссылок.' })
+  @ArrayMaxSize(maxProductImages, { message: 'Можно добавить не более $constraint1 фотографий.' })
+  @ArrayUnique({ message: 'Ссылки на фотографии должны быть уникальными.' })
+  @MaxLength(2048, { each: true, message: 'Каждая ссылка на фото должна содержать не более $constraint1 символов.' })
+  @Matches(textWithoutNull, { each: true, ...nullCharacterError('Ссылка на фото') })
+  @IsUrl(productImageUrlOptions, { each: true, message: 'Укажите HTTPS-ссылки на фото без логина и пароля.' })
+  imageUrls?: string[];
 
   @ApiProperty({ type: 'integer', example: 890000, description: 'Цена в копейках', minimum: 1, maximum: 100_000_000 })
   @IsInt({ message: 'Укажите цену целым числом копеек.' })
@@ -113,6 +131,11 @@ export class ProductFields {
   description!: string;
   @ApiProperty({ nullable: true, type: String })
   imageUrl!: string | null;
+  @ApiProperty({
+    type: 'array', items: { type: 'string', format: 'uri' },
+    description: 'Фотографии в порядке показа, первая служит обложкой', maxItems: maxProductImages,
+  })
+  imageUrls!: string[];
   @ApiProperty({ description: 'Цена в копейках' })
   priceKopecks!: number;
 }

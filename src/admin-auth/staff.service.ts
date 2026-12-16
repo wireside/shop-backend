@@ -4,7 +4,8 @@ import { and, desc, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { PageQuery, pageResult } from '../catalog/catalog.dto';
 import { Actor, audit } from '../database/audit';
 import { Database, DatabaseTransaction } from '../database/database.module';
-import { adminDevices, employeeInvitations, employees } from '../database/schema';
+import { employeeInvitations, employees } from '../database/schema';
+import { AdminDevicesService } from './admin-devices.service';
 import { employeeIdentity, type StaffRole } from './access';
 import { lockEmployeeEmail } from './employee-lock';
 import { hashPassword } from './password';
@@ -24,12 +25,12 @@ function requireManager(employee?: typeof employees.$inferSelect, role?: StaffRo
 }
 
 function staffMember(employee: typeof employees.$inferSelect) {
-  return { ...employeeIdentity(employee), active: employee.active };
+  return { ...employeeIdentity(employee), active: employee.active, displayName: employee.displayName };
 }
 
 @Injectable()
 export class StaffService {
-  constructor(private readonly database: Database) {}
+  constructor(private readonly database: Database, private readonly devices: AdminDevicesService) {}
 
   async list({ page, limit }: PageQuery) {
     const rows = await this.database.db.select().from(employees)
@@ -39,37 +40,72 @@ export class StaffService {
 
   async update(id: string, input: UpdateEmployeeBody, actor: Actor) {
     const { role, active, revokeSessions = true } = input;
-    if (id === actor.employeeId) throw new ForbiddenException('Нельзя изменить собственный доступ');
     return this.database.transaction(async (tx) => {
-      const records = await tx.select().from(employees)
-        .where(inArray(employees.id, [actor.employeeId, id])).orderBy(employees.id).for('update');
-      const manager = records.find(employee => employee.id === actor.employeeId);
-      requireManager(manager, role);
-      const employee = records.find(record => record.id === id);
-      if (!employee) throw new NotFoundException('Сотрудник не найден');
-      if (employee.role === 'super_user') throw new ForbiddenException('Доступ владельца защищён');
-      requireManager(manager, employee.role);
-
+      const employee = await this.editableEmployee(tx, id, actor, role);
       if (role === 'admin' && input.permissions.length) {
         throw new BadRequestException('Для администратора действуют все права');
       }
-      const permissions = [...input.permissions].sort();
-      if (employee.role === role && employee.active === active &&
-          permissions.join(',') === [...employee.permissions].sort().join(',')) return staffMember(employee);
 
-      const sessionsRevoked = revokeSessions || employee.active !== active;
+      const permissions = [...input.permissions].sort();
+      const displayName = input.displayName === undefined ? employee.displayName : input.displayName;
+      const accessChanged = employee.role !== role || employee.active !== active ||
+        permissions.join(',') !== [...employee.permissions].sort().join(',');
+      if (!accessChanged && displayName === employee.displayName) return staffMember(employee);
+
+      const sessionsRevoked = accessChanged && (revokeSessions || employee.active !== active);
       const [updated] = await tx.update(employees).set({
-        role, active, permissions,
+        role, active, permissions, displayName,
         sessionVersion: sessionsRevoked ? sql`${employees.sessionVersion} + 1` : employee.sessionVersion,
       }).where(eq(employees.id, id)).returning();
-      if (sessionsRevoked) await tx.delete(adminDevices).where(eq(adminDevices.employeeId, id));
-      await audit(tx, actor, 'employee.access_updated', id, {
-        sessionsRevoked,
-        before: { role: employee.role, permissions: employee.permissions, active: employee.active },
-        after: { role: updated.role, permissions: updated.permissions, active: updated.active },
-      });
+      if (sessionsRevoked) await this.devices.revokeEmployeeDevices(tx, id);
+      if (accessChanged) {
+        await audit(tx, actor, 'employee.access_updated', id, {
+          sessionsRevoked,
+          before: { role: employee.role, permissions: employee.permissions, active: employee.active },
+          after: { role: updated.role, permissions: updated.permissions, active: updated.active },
+        });
+      }
+      if (displayName !== employee.displayName) {
+        await audit(tx, actor, 'employee.profile_updated', id, { fields: ['displayName'] });
+      }
       return staffMember(updated);
     });
+  }
+
+  async listDevices(id: string, actor: Actor) {
+    return this.database.transaction(async (tx) => {
+      const employee = await this.editableEmployee(tx, id, actor);
+      return this.devices.list(id, employee.sessionVersion, undefined, tx);
+    });
+  }
+
+  async revokeDevice(employeeId: string, deviceId: string, actor: Actor) {
+    await this.database.transaction(async (tx) => {
+      await this.editableEmployee(tx, employeeId, actor);
+      await this.devices.revokeEmployeeDevice(tx, deviceId, employeeId, actor);
+    });
+  }
+
+  async revokeSessions(id: string, actor: Actor) {
+    await this.database.transaction(async (tx) => {
+      await this.editableEmployee(tx, id, actor);
+      await tx.update(employees).set({ sessionVersion: sql`${employees.sessionVersion} + 1` }).where(eq(employees.id, id));
+      await this.devices.revokeEmployeeDevices(tx, id);
+      await audit(tx, actor, 'employee.sessions_revoked', id);
+    });
+  }
+
+  private async editableEmployee(tx: DatabaseTransaction, id: string, actor: Actor, role?: StaffRole) {
+    if (id === actor.employeeId) throw new ForbiddenException('Используйте раздел «Устройства» своего аккаунта');
+    const records = await tx.select().from(employees)
+      .where(inArray(employees.id, [actor.employeeId, id])).orderBy(employees.id).for('update');
+    const manager = records.find(employee => employee.id === actor.employeeId);
+    requireManager(manager, role);
+    const employee = records.find(record => record.id === id);
+    if (!employee) throw new NotFoundException('Сотрудник не найден');
+    if (employee.role === 'super_user') throw new ForbiddenException('Доступ владельца защищён');
+    requireManager(manager, employee.role);
+    return employee;
   }
 
   async listInvitations({ page, limit }: PageQuery, actor: Actor) {

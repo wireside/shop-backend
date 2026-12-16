@@ -8,6 +8,7 @@ import type { Actor } from '../database/audit';
 import { BadRequestResponse } from '../validation/bad-request.dto';
 import { uuidParamPipe } from '../validation/validation-exception';
 import { CsrfHeader, CurrentActor, EmployeeOnly } from './admin.guards';
+import { AdminDevice } from './admin-devices.dto';
 import { CreatedInvitation, InvitationPage, InviteEmployeeBody, StaffMember, StaffPage, UpdateEmployeeBody } from './staff.dto';
 import { StaffService } from './staff.service';
 
@@ -52,11 +53,45 @@ export class StaffController {
     return this.staff.revoke(id, actor);
   }
 
+  @Get(':id/devices')
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({ summary: 'Посмотреть активные устройства сотрудника' })
+  @ApiOkResponse({ type: [AdminDevice] })
+  @ApiNotFoundResponse({ description: 'Сотрудник не найден' })
+  listDevices(@Param('id', uuidParamPipe) id: string, @CurrentActor() actor: Actor) {
+    return this.staff.listDevices(id, actor);
+  }
+
+  @Delete(':id/devices/:deviceId')
+  @HttpCode(204)
+  @CsrfHeader()
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiParam({ name: 'deviceId', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({ summary: 'Завершить доступ сотрудника с выбранного устройства' })
+  @ApiNoContentResponse()
+  @ApiNotFoundResponse({ description: 'Сотрудник или устройство не найдены' })
+  revokeDevice(
+    @Param('id', uuidParamPipe) id: string, @Param('deviceId', uuidParamPipe) deviceId: string, @CurrentActor() actor: Actor,
+  ) {
+    return this.staff.revokeDevice(id, deviceId, actor);
+  }
+
+  @Delete(':id/sessions')
+  @HttpCode(204)
+  @CsrfHeader()
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({ summary: 'Завершить все сессии сотрудника и отозвать запомненные устройства' })
+  @ApiNoContentResponse()
+  @ApiNotFoundResponse({ description: 'Сотрудник не найден' })
+  revokeSessions(@Param('id', uuidParamPipe) id: string, @CurrentActor() actor: Actor) {
+    return this.staff.revokeSessions(id, actor);
+  }
+
   @Patch(':id')
   @CsrfHeader()
   @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
   @ApiOperation({
-    summary: 'Изменить роль, права и статус сотрудника',
+    summary: 'Изменить имя, роль, права и статус сотрудника',
     description: 'Назначить роль администратора или изменить доступ администратора может владелец. По умолчанию изменение завершает действующие сессии. При изменении активности учётной записи сессии завершаются всегда.',
   })
   @ApiOkResponse({ type: StaffMember })

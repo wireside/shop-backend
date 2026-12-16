@@ -52,8 +52,9 @@ export class AdminDevicesService {
     });
   }
 
-  async list(request: Request, employeeId: string) {
-    const db = this.database.db;
+  async list(
+    employeeId: string, employeeVersion: number, currentId?: string, db: Pick<Database['db'], 'select'> = this.database.db,
+  ) {
     const liveSession = db.select({ sid: adminSessions.sid }).from(adminSessions)
       .where(and(eq(sessionDevice, sql<string>`${adminDevices.id}::text`),
         gt(adminSessions.expire, sql`now() AT TIME ZONE 'UTC'`)));
@@ -65,12 +66,12 @@ export class AdminDevicesService {
       remembered: sql<boolean>`${adminDevices.tokenHash} IS NOT NULL`,
     }).from(adminDevices)
       .where(and(eq(adminDevices.employeeId, employeeId),
-        eq(adminDevices.employeeVersion, request.session.employeeVersion ?? 0), unexpired,
+        eq(adminDevices.employeeVersion, employeeVersion), unexpired,
         or(isNotNull(adminDevices.tokenHash), exists(liveSession))))
       .orderBy(desc(sql`${adminDevices.lastSeenAt} IS NOT NULL`), desc(adminDevices.lastSeenAt), adminDevices.id);
 
     return rows.map(device => ({
-      ...device, label: device.label ?? 'Браузер', current: device.id === request.session.deviceId,
+      ...device, label: device.label ?? 'Браузер', current: device.id === currentId,
     })).sort((a, b) => Number(b.current) - Number(a.current));
   }
 
@@ -136,10 +137,18 @@ export class AdminDevicesService {
     await this.database.transaction(async (tx) => {
       // Match the employee-first lock order used when changing staff access.
       await tx.select({ id: employees.id }).from(employees).where(eq(employees.id, actor.employeeId)).for('key share');
-      const revoked = await this.revoke(tx, and(eq(adminDevices.id, id), eq(adminDevices.employeeId, actor.employeeId))!);
-      if (!revoked.length) throw new NotFoundException('Устройство не найдено');
-      await audit(tx, actor, 'employee.device_revoked', id);
+      await this.revokeEmployeeDevice(tx, id, actor.employeeId, actor);
     });
+  }
+
+  async revokeEmployeeDevice(tx: DatabaseTransaction, id: string, employeeId: string, actor: Actor) {
+    const revoked = await this.revoke(tx, and(eq(adminDevices.id, id), eq(adminDevices.employeeId, employeeId))!);
+    if (!revoked.length) throw new NotFoundException('Устройство не найдено в этом аккаунте');
+    await audit(tx, actor, 'employee.device_revoked', id, { employeeId });
+  }
+
+  async revokeEmployeeDevices(tx: DatabaseTransaction, employeeId: string) {
+    await this.revoke(tx, eq(adminDevices.employeeId, employeeId));
   }
 
   private async revoke(tx: DatabaseTransaction, filter: SQL) {

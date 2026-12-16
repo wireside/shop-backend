@@ -1,35 +1,16 @@
 import { Controller, Delete, Get, HttpCode, Param, Req, Res } from '@nestjs/common';
 import {
   ApiBadRequestResponse, ApiNoContentResponse, ApiNotFoundResponse, ApiOkResponse,
-  ApiOperation, ApiParam, ApiProperty, ApiTags,
+  ApiOperation, ApiParam, ApiTags,
 } from '@nestjs/swagger';
 import type { Response } from 'express';
 import type { Actor } from '../database/audit';
 import { BadRequestResponse } from '../validation/bad-request.dto';
 import { uuidParamPipe } from '../validation/validation-exception';
 import { type AdminRequest, CsrfHeader, CurrentActor, EmployeeOnly } from './admin.guards';
+import { AdminDevice } from './admin-devices.dto';
 import { AdminDevicesService } from './admin-devices.service';
 import { clearDeviceCookie, destroySession } from './session';
-
-class AdminDevice {
-  @ApiProperty({ format: 'uuid' })
-  id!: string;
-
-  @ApiProperty({ example: 'Chrome · macOS' })
-  label!: string;
-
-  @ApiProperty({ type: String, format: 'date-time', nullable: true })
-  lastSeenAt!: Date | null;
-
-  @ApiProperty({ type: String, format: 'date-time' })
-  expiresAt!: Date;
-
-  @ApiProperty()
-  remembered!: boolean;
-
-  @ApiProperty()
-  current!: boolean;
-}
 
 @ApiTags('Сессия администратора')
 @Controller('admin/auth/devices')
@@ -41,7 +22,7 @@ export class AdminDevicesController {
   @ApiOperation({ summary: 'Получить активные устройства своего аккаунта' })
   @ApiOkResponse({ type: [AdminDevice] })
   list(@Req() request: AdminRequest, @CurrentActor() actor: Actor) {
-    return this.devices.list(request, actor.employeeId);
+    return this.devices.list(actor.employeeId, request.session.employeeVersion ?? 0, request.session.deviceId);
   }
 
   @Delete(':id')

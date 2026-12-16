@@ -28,7 +28,8 @@ export class ProductsService {
   }
 
   async save(input: ProductInput, actor: Actor, id?: string) {
-    const { variants, ...product } = input;
+    const { variants, imageUrl, imageUrls, ...product } = input;
+    const photos = imageUrls ?? (imageUrl === undefined ? undefined : imageUrl ? [imageUrl] : []);
     if (new Set(variants.map(({ size }) => size)).size !== variants.length ||
         new Set(variants.map(({ sku }) => sku)).size !== variants.length) {
       throw new BadRequestException('Размеры и артикулы внутри товара должны быть уникальными');
@@ -38,7 +39,7 @@ export class ProductsService {
       return await this.database.transaction(async (tx) => {
         if (id) await this.lockEditableProduct(tx, id);
         await this.ensureCategory(tx, product.categoryId);
-        const values = { ...product, imageUrl: product.imageUrl ?? null };
+        const values = { ...product, imageUrls: photos, imageUrl: photos && (photos[0] ?? null) };
         const [{ id: productId }] = id
           ? await tx.update(products).set(values).where(eq(products.id, id)).returning({ id: products.id })
           : await tx.insert(products).values(values).returning({ id: products.id });

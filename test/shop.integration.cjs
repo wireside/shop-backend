@@ -71,7 +71,7 @@ test('employee session, complete publication, durable schedule and cache on Post
     'INSERT INTO employees (email, password_hash) VALUES ($1, $2) RETURNING id, email',
     [email, await hashPassword(password)],
   );
-  assert.equal((await runner(migration)).length, 4);
+  assert.equal((await runner(migration)).length, 6);
   assert.equal((await runner(migration)).length, 0);
   async function startApp() {
     const app = await createApp(true);
@@ -144,11 +144,11 @@ test('employee session, complete publication, durable schedule and cache on Post
   assert.equal((await read('/catalog/products/wide')).status, 404);
   assert.equal((await read('/catalog/products/loose')).status, 404);
   assert.deepEqual((await read('/catalog/products')).data.items, []);
-  const oldKey = `${databaseName}:catalog:v1:0:list:1`;
+  const oldKey = `${databaseName}:catalog:v2:0:list:1`;
   assert.ok(await redis.get(oldKey));
   assert.ok(await redis.ttl(oldKey) > 0);
   assert.deepEqual((await read('/catalog/categories')).data, []);
-  assert.equal(await redis.get(`${databaseName}:catalog:v1:0:categories`), '[]');
+  assert.equal(await redis.get(`${databaseName}:catalog:v2:0:categories`), '[]');
 
   const beforeOrAfter = async () => {
     const { data } = await read('/catalog/products');
@@ -165,9 +165,9 @@ test('employee session, complete publication, durable schedule and cache on Post
   const card = await read('/catalog/products/wide');
   assert.equal(card.status, 200);
   assert.deepEqual(card.data.variants, [{ size: 'W30', available: true }, { size: 'W32', available: false }]);
-  assert.ok(await redis.get(`${databaseName}:catalog:v1:1:product:wide`));
+  assert.ok(await redis.get(`${databaseName}:catalog:v2:1:product:wide`));
   assert.deepEqual((await request(secondOrigin, '/catalog/categories')).data, [category]);
-  assert.ok(await redis.get(`${databaseName}:catalog:v1:1:categories`));
+  assert.ok(await redis.get(`${databaseName}:catalog:v2:1:categories`));
   assert.equal((await admin('PATCH', `/products/${wide.id}`, productBody('wide'))).status, 409);
 
   const stone = (await admin('POST', '/products', productBody('stone'))).data;

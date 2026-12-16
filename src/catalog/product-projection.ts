@@ -8,6 +8,7 @@ export const productFields = {
   name: products.name,
   description: products.description,
   imageUrl: products.imageUrl,
+  imageUrls: products.imageUrls,
   priceKopecks: products.priceKopecks,
 };
 

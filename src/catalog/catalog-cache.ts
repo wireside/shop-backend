@@ -43,7 +43,7 @@ export class CatalogCache implements OnModuleInit, OnModuleDestroy {
     }
 
     const revision = await this.revision();
-    const cacheKey = `${this.namespace}:catalog:v1:${revision}:${key}`;
+    const cacheKey = `${this.namespace}:catalog:v2:${revision}:${key}`;
     try {
       const cached = await this.client.withCommandOptions({ abortSignal: AbortSignal.timeout(100) }).get(cacheKey);
       if (cached !== null) {

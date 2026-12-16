@@ -1,5 +1,7 @@
 import { ApiProperty, ApiPropertyOptional, ApiSchema, OmitType } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsString, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import { nullCharacterError, textWithoutNull, trimText } from '../validation/input';
 import { staffPermissions, staffRoles, type StaffPermission, type StaffRole } from './access';
 import { Employee, LoginBody } from './auth.dto';
 import { newPasswordMax, newPasswordMin } from './password';
@@ -15,6 +17,15 @@ export class InviteEmployeeBody extends OmitType(LoginBody, ['password', 'rememb
 
 @ApiSchema({ additionalProperties: false })
 export class UpdateEmployeeBody {
+  @ApiPropertyOptional({ type: String, nullable: true, minLength: 1, maxLength: 100, description: 'Имя сотрудника' })
+  @Transform(trimText)
+  @ValidateIf((_object, value) => value !== undefined && value !== null)
+  @IsString({ message: 'Введите имя сотрудника.' })
+  @MinLength(1, { message: 'Введите имя сотрудника или очистите поле.' })
+  @MaxLength(100, { message: 'Имя сотрудника должно содержать не более $constraint1 символов.' })
+  @Matches(textWithoutNull, nullCharacterError('Имя сотрудника'))
+  displayName?: string | null;
+
   @ApiProperty({ enum: staffRoles })
   @IsIn(staffRoles, { message: 'Выберите роль сотрудника или администратора.' })
   role!: StaffRole;
@@ -51,6 +62,9 @@ export class AcceptInvitationBody {
 }
 
 export class StaffMember extends Employee {
+  @ApiProperty({ type: String, nullable: true, description: 'Имя сотрудника' })
+  displayName!: string | null;
+
   @ApiProperty()
   active!: boolean;
 }

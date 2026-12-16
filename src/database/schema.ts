@@ -9,11 +9,15 @@ export const employees = pgTable('employees', {
   id: uuid().defaultRandom().primaryKey(),
   email: text().notNull().unique('employees_email_key'),
   passwordHash: text('password_hash').notNull(),
+  displayName: text('display_name'),
   active: boolean().notNull().default(true),
   role: text({ enum: employeeRoles }).notNull().default('employee'),
   permissions: text().array().$type<StaffPermission[]>().notNull().default(sql`'{}'::text[]`),
   sessionVersion: integer('session_version').notNull().default(0),
 }, (table) => [
+  check('employees_display_name_check', sql`
+    ${table.displayName} IS NULL OR (btrim(${table.displayName}) = ${table.displayName} AND length(${table.displayName}) BETWEEN 1 AND 100)
+  `),
   check('employees_email_check', sql`${table.email} = lower(${table.email})`),
   check('employees_role_check', sql`${table.role} IN ('super_user', 'admin', 'employee')`),
   check('employees_permissions_check', sql`
@@ -96,12 +100,14 @@ export const products = pgTable('products', {
   name: text().notNull(),
   description: text().notNull(),
   imageUrl: text('image_url'),
+  imageUrls: text('image_urls').array().notNull().default(sql`'{}'::text[]`),
   priceKopecks: integer('price_kopecks').notNull(),
   categoryId: uuid('category_id').references(() => categories.id),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   check('products_slug_check', sql`${table.slug} ~ '^[a-z0-9]+(-[a-z0-9]+)*$'`),
   check('products_name_check', sql`btrim(${table.name}) <> ''`),
+  check('products_image_urls_count_check', sql`cardinality(${table.imageUrls}) <= 8`),
   check('products_price_kopecks_check', sql`${table.priceKopecks} > 0`),
   index('products_category_idx').on(table.categoryId).where(sql`${table.categoryId} IS NOT NULL`),
 ]);

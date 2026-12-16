@@ -167,3 +167,49 @@ test('role changes enforce boundaries and invalidate existing sessions immediate
   );
   assert.equal(changes.total, 5);
 });
+
+test('staff card can change the name and revoke one or all devices with existing role boundaries', async context => {
+  const { pool, startApp } = await isolatedShop(context);
+  const { origin } = await startApp();
+  const owner = await configureOwner(pool);
+  const admin = await seedEmployee(pool, { email: 'manager@example.com' });
+  const otherAdmin = await seedEmployee(pool, { email: 'peer@example.com' });
+  const target = await seedEmployee(pool, { email: 'member@example.com' });
+  await pool.query("UPDATE employees SET role = 'employee', permissions = '{manage_products}' WHERE id = $1", [target.employee.id]);
+  const sessions = await Promise.all([
+    signIn(origin, owner.employee.email, owner.password),
+    signIn(origin, admin.employee.email, admin.password),
+    signIn(origin, target.employee.email, target.password),
+    signIn(origin, target.employee.email, target.password),
+  ]);
+  const [ownerSession, manager, first, second] = sessions;
+  const staff = '/admin/staff/' + target.employee.id;
+  const profile = { displayName: '  Дарья Волкова  ', role: 'employee', permissions: ['manage_products'], active: true };
+  assert.equal((await request(origin, staff, {
+    ...manager, method: 'PATCH', body: { ...profile, displayName: '   ' },
+  })).status, 400);
+  const edited = await request(origin, staff, { ...manager, method: 'PATCH', body: profile });
+  assert.equal(edited.data.displayName, 'Дарья Волкова');
+  assert.equal((await request(origin, '/admin/products', first)).status, 200);
+  assert.equal((await request(origin, '/admin/products', second)).status, 200);
+
+  const list = await request(origin, staff + '/devices', manager);
+  assert.equal(list.data.length, 2);
+  assert.ok(list.data.every(device => !device.current));
+  const own = (await request(origin, '/admin/auth/devices', first)).data.find(device => device.current);
+  assert.equal((await request(origin, staff + '/devices/' + own.id, { cookie: manager.cookie, method: 'DELETE' })).status, 403);
+  assert.equal((await request(origin, staff + '/devices/' + own.id, { ...manager, method: 'DELETE' })).status, 204);
+  assert.equal((await request(origin, '/admin/products', first)).status, 401);
+  assert.equal((await request(origin, '/admin/products', second)).status, 200);
+  assert.equal((await request(origin, `/admin/staff/${otherAdmin.employee.id}/devices`, manager)).status, 403);
+  assert.equal((await request(origin, `/admin/staff/${owner.employee.id}/sessions`, {
+    ...manager, method: 'DELETE',
+  })).status, 403);
+
+  assert.equal((await request(origin, staff + '/sessions', { ...ownerSession, method: 'DELETE' })).status, 204);
+  assert.equal((await request(origin, '/admin/products', second)).status, 401);
+  assert.deepEqual((await request(origin, staff + '/devices', manager)).data, []);
+  assert.equal((await request(origin, '/admin/staff', manager)).status, 200);
+  const { rows: [saved] } = await pool.query('SELECT display_name, role, active FROM employees WHERE id = $1', [target.employee.id]);
+  assert.deepEqual(saved, { display_name: 'Дарья Волкова', role: 'employee', active: true });
+});
