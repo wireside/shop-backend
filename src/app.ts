@@ -4,7 +4,8 @@ import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { RequestHandler } from 'express';
-import { adminSession, adminSessionCookie } from './admin-auth/session';
+import { AdminAuthConfig } from './admin-auth/auth-config';
+import { adminSession, adminSessionCookie, rememberedDeviceCookie } from './admin-auth/session';
 import { AppModule } from './app.module';
 import { Database } from './database/database.module';
 import { Metrics } from './observability/metrics';
@@ -24,7 +25,7 @@ export async function createApp(openApiEnabled: boolean) {
     response.setHeader('Cache-Control', 'no-store');
     next();
   };
-  app.use('/api/admin', adminCacheControl, adminSession(app.get(Database)));
+  app.use('/api/admin', adminCacheControl, adminSession(app.get(Database), app.get(AdminAuthConfig)));
   app.setGlobalPrefix('api');
   app.useGlobalFilters(new HttpErrors(app.getHttpAdapter()));
   app.useGlobalPipes(new ValidationPipe({
@@ -43,6 +44,7 @@ export async function createApp(openApiEnabled: boolean) {
       .setDescription('Витрина и админка Shtanishkin. Перед входом получите токен через GET /api/admin/auth/session.')
       .setVersion('0.2')
       .addCookieAuth(adminSessionCookie, { type: 'apiKey' }, adminSessionCookie)
+      .addCookieAuth(rememberedDeviceCookie, { type: 'apiKey' }, rememberedDeviceCookie)
       .build();
 
     SwaggerModule.setup('api/docs', app, () => SwaggerModule.createDocument(app, config), {

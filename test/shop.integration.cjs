@@ -71,7 +71,7 @@ test('employee session, complete publication, durable schedule and cache on Post
     'INSERT INTO employees (email, password_hash) VALUES ($1, $2) RETURNING id, email',
     [email, await hashPassword(password)],
   );
-  assert.equal((await runner(migration)).length, 2);
+  assert.equal((await runner(migration)).length, 3);
   assert.equal((await runner(migration)).length, 0);
   async function startApp() {
     const app = await createApp(true);

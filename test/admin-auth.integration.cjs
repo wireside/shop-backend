@@ -52,7 +52,7 @@ test('staff login validates credentials and revokes access for a disabled or exp
 });
 
 test('staff login rate limit is shared across replicas and resets when the window expires', async (context) => {
-  const { pool, startApp } = await isolatedShop(context, { trustProxy: 'loopback' });
+  const { pool, startApp } = await isolatedShop(context, { trustProxy: 'loopback', env: { ADMIN_LOGIN_MAX_ATTEMPTS: '3', ADMIN_LOGIN_WINDOW_SECONDS: '45' } });
   const { origin } = await startApp();
   const { origin: replica } = await startApp();
   const { employee, password } = await seedEmployee(pool);
@@ -61,12 +61,17 @@ test('staff login rate limit is shared across replicas and resets when the windo
   const headers = { 'X-Forwarded-For': address };
   const anonymous = await anonymousSession(origin, headers);
 
-  const attempts = await Promise.all(Array.from({ length: 10 }, (_, index) =>
+  const attempts = await Promise.all(Array.from({ length: 3 }, (_, index) =>
     login(index % 2 ? origin : replica, anonymous, { ...credentials, password: 'wrong password' }, headers),
   ));
-  assert.deepEqual(attempts.map(({ status }) => status), Array(10).fill(401));
+  assert.deepEqual(attempts.map(({ status }) => status), Array(3).fill(401));
   const blocked = await login(replica, anonymous, credentials, headers);
   assert.equal(blocked.status, 429);
+  const { rows: [limit] } = await pool.query(
+    'SELECT extract(epoch FROM expires_at - clock_timestamp()) AS remaining FROM admin_login_limits WHERE address = $1',
+    [address],
+  );
+  assert.ok(limit.remaining > 35 && limit.remaining <= 45);
 
   const otherHeaders = { 'X-Forwarded-For': '192.0.2.20' };
   const other = await login(replica, await anonymousSession(replica, otherHeaders), credentials, otherHeaders);

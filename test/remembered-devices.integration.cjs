@@ -1,0 +1,177 @@
+const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const { test } = require('node:test');
+const { anonymousSession, isolatedShop, request, seedEmployee, sessionCookie } = require('./support/shop-http.cjs');
+
+const deviceName = 'shtanishkin_admin_device';
+const sessionHeaders = response => response.headers.getSetCookie().find(value => value.startsWith('shtanishkin_admin='));
+const deviceHeader = response => response.headers.getSetCookie().find(value => value.startsWith(deviceName + '='));
+const deviceCookie = response => deviceHeader(response)?.split(';', 1)[0];
+const hash = cookie => createHash('sha256').update(cookie.slice(deviceName.length + 1)).digest('hex');
+const expireSession = (pool, session) => pool.query(
+  "UPDATE admin_sessions SET expire = (now() AT TIME ZONE 'UTC') - interval '1 second' WHERE sess->>'csrfToken' = $1",
+  [session.csrf],
+);
+
+async function signIn(origin, account, rememberDevice = false) {
+  const response = await request(origin, '/admin/auth/login', {
+    ...await anonymousSession(origin), method: 'POST',
+    body: { email: account.employee.email, password: account.password, rememberDevice },
+  });
+  assert.equal(response.status, 200);
+  return {
+    cookie: sessionCookie(response), csrf: response.data.csrfToken,
+    device: deviceCookie(response), response,
+  };
+}
+
+async function getChallenge(origin, device) {
+  const response = await request(origin, '/admin/auth/session', { cookie: device });
+  assert.equal(response.status, 200);
+  assert.equal(response.data.employee, null);
+  return { cookie: [sessionCookie(response), device].filter(Boolean).join('; '), csrf: response.data.csrfToken, canRestore: response.data.canRestore };
+}
+
+function restore(origin, challenge) {
+  return request(origin, '/admin/auth/restore', { ...challenge, method: 'POST' });
+}
+
+test('verified requests roll the configured idle deadline while the absolute deadline remains fixed', async context => {
+  const { pool, startApp } = await isolatedShop(context, {
+    env: { ADMIN_SESSION_IDLE_SECONDS: '45', ADMIN_SESSION_MAX_SECONDS: '100' },
+  });
+  const { origin } = await startApp();
+  const account = await seedEmployee(pool);
+  const session = await signIn(origin, account);
+  assert.equal(session.device, undefined);
+  const state = async () => (await pool.query(
+    "SELECT sess, extract(epoch FROM expire - (clock_timestamp() AT TIME ZONE 'UTC'))::int AS ttl FROM admin_sessions WHERE sess->>'csrfToken' = $1",
+    [session.csrf],
+  )).rows[0];
+  const initial = await state();
+  assert.ok(initial.ttl >= 43 && initial.ttl <= 46, `initial store TTL: ${initial.ttl}`);
+  assert.ok(initial.sess.authenticatedUntil - Date.now() >= 98_000);
+  assert.ok(initial.sess.authenticatedUntil - Date.now() <= 100_000);
+
+  await pool.query("UPDATE admin_sessions SET expire = (now() AT TIME ZONE 'UTC') + interval '12 seconds' WHERE sess->>'csrfToken' = $1", [session.csrf]);
+  const checked = await request(origin, '/admin/auth/session', session);
+  assert.equal(checked.status, 200);
+  assert.equal(checked.data.employee.id, account.employee.id);
+  assert.ok(sessionHeaders(checked));
+  const renewed = await state();
+  assert.ok(renewed.ttl >= 43 && renewed.ttl <= 46, `renewed store TTL: ${renewed.ttl}`);
+  assert.equal(renewed.sess.authenticatedUntil, initial.sess.authenticatedUntil);
+
+  await pool.query(
+    "UPDATE admin_sessions SET sess = jsonb_set(sess::jsonb, '{authenticatedUntil}', to_jsonb($2::bigint))::json WHERE sess->>'csrfToken' = $1",
+    [session.csrf, Date.now() + 10_000],
+  );
+  assert.equal((await request(origin, '/admin/products', session)).status, 200);
+  const capped = await state();
+  assert.ok(capped.ttl <= 11, `capped store TTL: ${capped.ttl}`);
+  await expireSession(pool, session);
+  const expired = await request(origin, '/admin/auth/session', session);
+  assert.equal(expired.data.employee, null);
+  assert.equal(expired.data.canRestore, false);
+});
+
+test('remembered devices restore across replicas with a single-use rotated key and fixed seven-day lifetime', async context => {
+  const { pool, startApp } = await isolatedShop(context, { openApi: true });
+  const { origin } = await startApp();
+  const { origin: replica } = await startApp();
+  const account = await seedEmployee(pool);
+  const signedInAt = Date.now();
+  const first = await signIn(origin, account, true);
+  const second = await signIn(replica, account, true);
+  assert.match(deviceHeader(first.response), /Path=\/api\/admin.*HttpOnly.*SameSite=Lax/);
+  assert.notEqual(first.device, second.device);
+  const savedDevice = async cookie => (await pool.query(
+    'SELECT id, token_hash, expires_at FROM admin_remembered_devices WHERE token_hash = $1',
+    [hash(cookie)],
+  )).rows[0];
+  const saved = await savedDevice(first.device);
+  assert.ok(Math.abs(saved.expires_at.getTime() - signedInAt - 7 * 86400_000) < 5000);
+  assert.ok(saved.token_hash !== first.device.split('=')[1]);
+
+  await expireSession(pool, first);
+  const [a, b] = await Promise.all([getChallenge(origin, first.device), getChallenge(replica, first.device)]);
+  assert.equal(a.canRestore, true);
+  assert.equal(b.canRestore, true);
+  assert.equal((await restore(origin, { cookie: a.cookie })).status, 403);
+  const attempts = await Promise.all([restore(origin, a), restore(replica, b)]);
+  assert.deepEqual(attempts.map(result => result.status).sort(), [200, 401]);
+  const success = attempts.find(result => result.status === 200);
+  const failed = attempts.find(result => result.status === 401);
+  assert.equal(deviceHeader(failed), undefined);
+  assert.equal(success.data.employee.id, account.employee.id);
+  assert.notEqual(deviceCookie(success), first.device);
+  assert.notEqual(success.data.csrfToken, first.csrf);
+  const rotated = await savedDevice(deviceCookie(success));
+  assert.deepEqual([rotated.id, rotated.expires_at], [saved.id, saved.expires_at]);
+
+  const old = await getChallenge(origin, first.device);
+  assert.equal(old.canRestore, false);
+  assert.equal((await restore(origin, old)).status, 401);
+  const active = { cookie: sessionCookie(success), csrf: success.data.csrfToken };
+  assert.equal((await request(origin, '/admin/products', active)).status, 200);
+  assert.equal((await request(replica, '/admin/products', second)).status, 200);
+
+  // A logout sent with the immediately replaced token still revokes the device.
+  assert.equal((await request(origin, '/admin/auth/logout', { ...old, method: 'POST' })).status, 204);
+  assert.equal((await request(origin, '/admin/products', active)).status, 401);
+  assert.equal((await getChallenge(origin, deviceCookie(success))).canRestore, false);
+  assert.equal((await request(replica, '/admin/products', second)).status, 200);
+
+  await pool.query("UPDATE admin_remembered_devices SET expires_at = now() - interval '1 second' WHERE id = $1",
+    [(await savedDevice(second.device)).id]);
+  assert.equal((await getChallenge(origin, second.device)).canRestore, false);
+  assert.equal((await restore(origin, await getChallenge(origin, second.device))).status, 401);
+  assert.equal((await request(replica, '/admin/products', second)).status, 401);
+
+  const spec = (await request(origin, '/openapi.json')).data;
+  const endpoint = spec.paths['/api/admin/auth/restore'].post;
+  assert.ok(endpoint.security[0][deviceName]);
+  assert.ok(endpoint.parameters.some(({ name }) => name === 'X-CSRF-Token'));
+  assert.equal(spec.components.schemas.LoginBody.properties.rememberDevice.type, 'boolean');
+});
+
+test('logout revokes only the current device and staff changes revoke all remembered and ordinary sessions', async context => {
+  const { pool, startApp } = await isolatedShop(context);
+  const { origin } = await startApp();
+  const owner = await seedEmployee(pool, { email: 'owner@example.com' });
+  await pool.query("UPDATE employees SET role = 'super_user' WHERE id = $1", [owner.employee.id]);
+  const ownerSession = await signIn(origin, owner);
+  const staff = await seedEmployee(pool, { email: 'staff@example.com' });
+  const first = await signIn(origin, staff, true);
+  const second = await signIn(origin, staff, true);
+  const ordinary = await signIn(origin, staff);
+
+  const badFlag = await request(origin, '/admin/auth/login', {
+    ...await anonymousSession(origin), method: 'POST',
+    body: { email: staff.employee.email, password: staff.password, rememberDevice: 'true' },
+  });
+  assert.equal(badFlag.status, 400);
+
+  const logout = await request(origin, '/admin/auth/logout', {
+    cookie: first.cookie + '; ' + first.device, csrf: first.csrf, method: 'POST',
+  });
+  assert.equal(logout.status, 204);
+  assert.match(deviceHeader(logout), /Expires=Thu, 01 Jan 1970/);
+  assert.equal((await getChallenge(origin, first.device)).canRestore, false);
+  assert.equal((await getChallenge(origin, second.device)).canRestore, true);
+  assert.equal((await request(origin, '/admin/products', second)).status, 200);
+
+  const third = await signIn(origin, staff, true);
+  const changed = await request(origin, `/admin/staff/${staff.employee.id}`, {
+    ...ownerSession, method: 'PATCH', body: { role: 'employee', permissions: ['manage_releases'], active: true },
+  });
+  assert.equal(changed.status, 200);
+  for (const device of [second, third, ordinary]) {
+    assert.equal((await request(origin, '/admin/products', device)).status, 401);
+    assert.equal((await getChallenge(origin, device.device)).canRestore, false);
+  }
+  assert.equal((await pool.query('SELECT FROM admin_remembered_devices WHERE employee_id = $1', [staff.employee.id])).rowCount, 0);
+  const signedInAgain = await signIn(origin, staff, true);
+  assert.equal((await request(origin, '/admin/releases', signedInAgain)).status, 200);
+  assert.equal((await request(origin, '/admin/categories', signedInAgain)).status, 403);
+});

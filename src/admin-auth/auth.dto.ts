@@ -1,6 +1,6 @@
-import { ApiProperty, ApiSchema } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, ApiSchema } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsEmail, IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import { trimText } from '../validation/input';
 import { adminPermissions, employeeRoles, type AdminPermission, type EmployeeRole } from './access';
 import { newPasswordMax } from './password';
@@ -19,6 +19,11 @@ export class LoginBody {
   @MinLength(1, { message: 'Введите пароль.' })
   @MaxLength(newPasswordMax, { message: 'Пароль должен содержать не более $constraint1 символов.' })
   password!: string;
+
+  @ApiPropertyOptional({ default: false, description: 'Запомнить этот браузер для восстановления сессии' })
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean({ message: 'Укажите, нужно ли запомнить это устройство.' })
+  rememberDevice?: boolean;
 }
 
 export class EmployeeEmail {
@@ -43,4 +48,7 @@ export class SessionResponse {
 
   @ApiProperty()
   csrfToken!: string;
+
+  @ApiProperty({ description: 'Для этого браузера доступен запрос восстановления сессии' })
+  canRestore!: boolean;
 }

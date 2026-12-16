@@ -21,9 +21,9 @@ async function request(origin, path, { method = 'GET', body, cookie, csrf, heade
   return { status: response.status, headers: response.headers, data };
 }
 
-async function isolatedShop(context, { trustProxy, openApi = false } = {}) {
+async function isolatedShop(context, { trustProxy, openApi = false, env = {} } = {}) {
   const name = `shop_it_${randomUUID().replaceAll('-', '')}`;
-  const keys = ['POSTGRES_DB', 'SESSION_SECRET', 'SESSION_SECURE', 'TRUST_PROXY', 'REDIS_HOST'];
+  const keys = ['POSTGRES_DB', 'SESSION_SECRET', 'SESSION_SECURE', 'TRUST_PROXY', 'REDIS_HOST', ...Object.keys(env)];
   const previousEnvironment = keys.map(key => [key, process.env[key]]);
   const owner = new Pool(postgresConfig());
   const apps = [];
@@ -51,6 +51,7 @@ async function isolatedShop(context, { trustProxy, openApi = false } = {}) {
   if (trustProxy) process.env.TRUST_PROXY = trustProxy;
   else delete process.env.TRUST_PROXY;
   delete process.env.REDIS_HOST;
+  Object.assign(process.env, env);
 
   pool = new Pool(postgresConfig());
   await runner({ databaseUrl: postgresConfig(), dir: 'migrations', migrationsTable: 'pgmigrations', direction: 'up', log: () => {} });
@@ -78,7 +79,7 @@ async function seedEmployee(pool, {
 }
 
 function sessionCookie(response) {
-  const header = response.headers.get('set-cookie');
+  const header = response.headers.getSetCookie().find(cookie => cookie.startsWith('shtanishkin_admin='));
   assert.ok(header, 'expected the admin session cookie');
   return header.split(';', 1)[0];
 }

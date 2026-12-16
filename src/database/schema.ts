@@ -41,6 +41,18 @@ export const employeeInvitations = pgTable('employee_invitations', {
     .where(sql`${table.acceptedAt} IS NULL AND ${table.revokedAt} IS NULL`),
 ]);
 
+export const adminRememberedDevices = pgTable('admin_remembered_devices', {
+  id: uuid().defaultRandom().primaryKey(),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  employeeVersion: integer('employee_version').notNull(),
+  tokenHash: text('token_hash').notNull().unique('admin_remembered_devices_token_hash_key'),
+  previousTokenHash: text('previous_token_hash'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+}, (table) => [
+  index('admin_remembered_devices_employee_idx').on(table.employeeId),
+  index('admin_remembered_devices_previous_token_idx').on(table.previousTokenHash),
+]);
+
 export const adminSessions = pgTable('admin_sessions', {
   sid: varchar().primaryKey(),
   sess: json().notNull(),
