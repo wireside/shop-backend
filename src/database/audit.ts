@@ -8,7 +8,7 @@ export interface Actor {
 
 export async function audit(
   tx: DatabaseTransaction,
-  actor: Actor,
+  actor: { employeeId: string | null; requestId: string },
   event: string,
   entityId: string,
   details: Record<string, unknown> = {},

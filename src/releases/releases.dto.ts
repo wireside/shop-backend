@@ -1,3 +1,4 @@
+import { PageInfo } from '../pagination/pagination.dto';
 import { ApiProperty, ApiSchema } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { ArrayMaxSize, ArrayUnique, IsArray, IsISO8601, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
@@ -62,9 +63,7 @@ export class ReleasePreview extends ReleaseSummary {
   products!: PublicProduct[];
 }
 
-export class ReleasePage {
+export class ReleasePage extends PageInfo {
   @ApiProperty({ type: [ReleaseSummary] })
   items!: ReleaseSummary[];
-  @ApiProperty()
-  hasMore!: boolean;
 }

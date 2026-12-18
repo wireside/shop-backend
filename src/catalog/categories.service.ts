@@ -15,7 +15,7 @@ export class CategoriesService {
     const publishedProducts = db.select({ id: products.id }).from(products)
       .innerJoin(releaseProducts, eq(releaseProducts.productId, products.id))
       .innerJoin(releases, eq(releases.id, releaseProducts.releaseId))
-      .where(and(eq(products.categoryId, categories.id), eq(releases.status, 'published')));
+      .where(and(eq(products.categoryId, categories.id), eq(products.archived, false), eq(releases.status, 'published')));
 
     return db.select().from(categories)
       .where(publishedOnly ? exists(publishedProducts) : undefined)

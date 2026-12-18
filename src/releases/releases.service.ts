@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { and, desc, eq, exists, inArray, isNull, lte, notExists, or, sql } from 'drizzle-orm';
 import { advanceCatalogRevision } from '../catalog/catalog-revision';
-import { PageQuery, pageResult } from '../catalog/catalog.dto';
+import { PageQuery } from '../pagination/pagination.dto';
+import { paginate, rowCount } from '../pagination/paginate';
 import { productFields, publicVariants } from '../catalog/product-projection';
 import { audit, type Actor } from '../database/audit';
 import { Database, type DatabaseTransaction } from '../database/database.module';
@@ -22,14 +23,15 @@ export class ReleasesService {
   constructor(private readonly database: Database) {}
 
   async list({ page, limit }: PageQuery) {
-    const rows = await this.database.db.select({
-      ...releaseFields,
-      productCount: sql<number>`(SELECT count(*)::int FROM ${releaseProducts} WHERE ${releaseProducts.releaseId} = ${releases.id})`,
+    return paginate({ page, limit }, (take, offset) => this.database.db.select({
+      ...releaseFields, rowCount,
+      productCount: sql<number>`count(${products.id})::int`,
     }).from(releases)
+      .leftJoin(releaseProducts, eq(releaseProducts.releaseId, releases.id))
+      .leftJoin(products, and(eq(products.id, releaseProducts.productId), eq(products.archived, false)))
+      .groupBy(releases.id)
       .orderBy(desc(releases.createdAt), releases.id)
-      .limit(limit + 1)
-      .offset((page - 1) * limit);
-    return pageResult(rows, limit);
+      .limit(take).offset(offset));
   }
 
   preview(id: string) {
@@ -55,7 +57,7 @@ export class ReleasesService {
       const rows = await tx.select({ id: products.id, releaseId: releaseProducts.releaseId })
         .from(products)
         .leftJoin(releaseProducts, eq(releaseProducts.productId, products.id))
-        .where(inArray(products.id, input.productIds));
+        .where(and(inArray(products.id, input.productIds), eq(products.archived, false)));
       if (rows.length !== input.productIds.length) throw new BadRequestException('Некоторые товары не найдены');
       if (rows.some((row) => row.releaseId && row.releaseId !== release.id)) {
         throw new ConflictException('Товар уже входит в другой выпуск');
@@ -161,7 +163,7 @@ export class ReleasesService {
     const rows = await db.select({ release: releaseFields, product: productFields, variants: publicVariants })
       .from(releases)
       .leftJoin(releaseProducts, eq(releaseProducts.releaseId, releases.id))
-      .leftJoin(products, eq(products.id, releaseProducts.productId))
+      .leftJoin(products, and(eq(products.id, releaseProducts.productId), eq(products.archived, false)))
       .where(eq(releases.id, id))
       .orderBy(releaseProducts.position);
 
@@ -190,7 +192,7 @@ export class ReleasesService {
     if (missing) throw new BadRequestException('У каждого товара должен быть хотя бы один размер');
   }
 
-  private async publishLocked(tx: DatabaseTransaction, id: string, actor: Actor, source: 'admin' | 'worker') {
+  private async publishLocked(tx: DatabaseTransaction, id: string, actor: { employeeId: string | null; requestId: string }, source: 'admin' | 'worker') {
     await this.validateProducts(tx, id);
     await tx.update(releases).set({ status: 'published', publishedAt: sql`clock_timestamp()` })
       .where(eq(releases.id, id));

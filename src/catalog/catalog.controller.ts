@@ -2,14 +2,15 @@ import { Controller, Get, Header, NotFoundException, Param, Query } from '@nestj
 import {
   ApiBadRequestResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiServiceUnavailableResponse, ApiTags,
 } from '@nestjs/swagger';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { Database } from '../database/database.module';
 import { categories, products, releaseProducts, releases } from '../database/schema';
 import { BadRequestResponse } from '../validation/bad-request.dto';
 import { Category } from './categories.dto';
 import { CategoriesService } from './categories.service';
 import { CatalogCache } from './catalog-cache';
-import { CatalogQuery, PublicProduct, PublicProductPage, SlugParam, pageResult } from './catalog.dto';
+import { CatalogQuery, PublicProduct, PublicProductPage, SlugParam } from './catalog.dto';
+import { paginate, rowCount } from '../pagination/paginate';
 import { publicProductFields } from './product-projection';
 
 @ApiTags('Витрина')
@@ -34,17 +35,15 @@ export class CatalogController {
   @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'Товары опубликованных выпусков, новые выпуски первыми' })
   @ApiOkResponse({ type: PublicProductPage })
-  @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректные параметры пагинации или адрес категории' })
-  list(@Query() { page, limit, category }: CatalogQuery) {
+  @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректные параметры пагинации или фильтры товаров' })
+  list(@Query() { page, limit, category, ids }: CatalogQuery) {
     const categoryId = category === undefined ? undefined
       : this.database.db.select({ id: categories.id }).from(categories).where(eq(categories.slug, category));
-    return this.cache.read(!categoryId && limit === 24 && page <= 10 ? `list:${page}` : null, async () => {
-      const rows = await this.releaseProducts()
-        .where(and(eq(releases.status, 'published'), categoryId && eq(products.categoryId, categoryId)))
+    return this.cache.read(!ids && !categoryId && limit === 24 && page <= 10 ? `list:${page}` : null, async () => {
+      return paginate({ page, limit }, (take, offset) => this.releaseProducts()
+        .where(and(eq(releases.status, 'published'), ids && inArray(products.id, ids), categoryId && eq(products.categoryId, categoryId)))
         .orderBy(desc(releases.publishedAt), releases.id, releaseProducts.position)
-        .limit(limit + 1)
-        .offset((page - 1) * limit);
-      return pageResult(rows, limit);
+        .limit(take).offset(offset));
     });
   }
 
@@ -56,18 +55,20 @@ export class CatalogController {
   @ApiNotFoundResponse({ description: 'Товар отсутствует в публичном каталоге' })
   async detail(@Param() { slug }: SlugParam) {
     const product = await this.cache.read(`product:${slug}`, async () => {
-      const [published] = await this.releaseProducts()
+      const [row] = await this.releaseProducts()
         .where(and(eq(releases.status, 'published'), eq(products.slug, slug)));
-      return published ?? null;
+      if (!row) return null;
+      const { rowCount: _, ...published } = row;
+      return published;
     });
     if (!product) throw new NotFoundException('Товар не найден');
     return product;
   }
 
   private releaseProducts() {
-    return this.database.db.select(publicProductFields)
+    return this.database.db.select({ ...publicProductFields, rowCount })
       .from(releases)
       .innerJoin(releaseProducts, eq(releaseProducts.releaseId, releases.id))
-      .innerJoin(products, eq(products.id, releaseProducts.productId));
+      .innerJoin(products, and(eq(products.id, releaseProducts.productId), eq(products.archived, false)));
   }
 }

@@ -3,7 +3,7 @@ import {
   ApiBadRequestResponse, ApiConflictResponse, ApiCreatedResponse, ApiNoContentResponse,
   ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam, ApiTags,
 } from '@nestjs/swagger';
-import { PageQuery } from '../catalog/catalog.dto';
+import { PageQuery } from '../pagination/pagination.dto';
 import type { Actor } from '../database/audit';
 import { BadRequestResponse } from '../validation/bad-request.dto';
 import { uuidParamPipe } from '../validation/validation-exception';
@@ -85,6 +85,20 @@ export class StaffController {
   @ApiNotFoundResponse({ description: 'Сотрудник не найден' })
   revokeSessions(@Param('id', uuidParamPipe) id: string, @CurrentActor() actor: Actor) {
     return this.staff.revokeSessions(id, actor);
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  @CsrfHeader()
+  @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({
+    summary: 'Удалить сотрудника и завершить все его сессии',
+    description: 'Действующие приглашения от сотрудника отзываются. Удалить администратора может только владелец. Свой аккаунт и владельца удалить нельзя.',
+  })
+  @ApiNoContentResponse()
+  @ApiNotFoundResponse({ description: 'Сотрудник не найден' })
+  remove(@Param('id', uuidParamPipe) id: string, @CurrentActor() actor: Actor) {
+    return this.staff.remove(id, actor);
   }
 
   @Patch(':id')

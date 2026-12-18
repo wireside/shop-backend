@@ -73,7 +73,7 @@ test('invitations are CSRF-protected, hashed, revocable, expiring and consumed o
   const revoked = await request(origin, `/admin/staff/invitations/${reissued.data.id}`, { ...ownerSession, method: 'DELETE' });
   assert.equal(revoked.status, 204);
   assert.equal((await accept(reissued.data.token)).status, 400);
-  assert.deepEqual((await request(origin, '/admin/staff/invitations', ownerSession)).data, { items: [], hasMore: false });
+  assert.deepEqual((await request(origin, '/admin/staff/invitations', ownerSession)).data, { items: [], hasMore: false, total: 0, totalPages: 0, page: 1, limit: 24 });
   const { rows: [audit] } = await pool.query(
     "SELECT employee_id, entity_id, details FROM admin_audit WHERE event = 'employee.invitation_accepted'",
   );
@@ -212,4 +212,26 @@ test('staff card can change the name and revoke one or all devices with existing
   assert.equal((await request(origin, '/admin/staff', manager)).status, 200);
   const { rows: [saved] } = await pool.query('SELECT display_name, role, active FROM employees WHERE id = $1', [target.employee.id]);
   assert.deepEqual(saved, { display_name: 'Дарья Волкова', role: 'employee', active: true });
+});
+
+test('deleting an employee preserves history, revokes access and allows a new invitation', async context => {
+  const { pool, startApp } = await isolatedShop(context);
+  const owner = await configureOwner(pool);
+  const manager = await seedEmployee(pool);
+  const { origin } = await startApp();
+  const primary = await signIn(origin, owner.employee.email, owner.password);
+  const secondary = await signIn(origin, manager.employee.email, manager.password);
+  const invitation = await invite(origin, secondary, 'candidate@example.com');
+  const remove = (id, session) => request(origin, '/admin/staff/' + id, { ...session, method: 'DELETE' });
+  assert.equal((await remove(primary.id, primary)).status, 403);
+  assert.equal((await remove(primary.id, secondary)).status, 403);
+  assert.equal((await remove(secondary.id, { cookie: primary.cookie })).status, 403);
+  assert.equal((await remove(secondary.id, primary)).status, 204);
+  assert.equal((await remove(secondary.id, primary)).status, 404);
+  assert.equal((await request(origin, '/admin/products', secondary)).status, 401);
+  assert.equal((await pool.query('SELECT FROM employees WHERE id=$1', [secondary.id])).rowCount, 0);
+  const history = await pool.query("SELECT details FROM admin_audit WHERE event='employee.invited' AND entity_id=$1", [invitation.data.id]);
+  assert.equal(history.rows[0].details.formerEmployeeId, secondary.id);
+  assert.equal((await request(origin, '/admin/staff/invitations', primary)).data.items.length, 0);
+  assert.equal((await invite(origin, primary, manager.employee.email)).status, 201);
 });

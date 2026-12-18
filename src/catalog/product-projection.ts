@@ -13,7 +13,7 @@ export const productFields = {
 };
 
 export const publicVariants = sql<PublicVariant[]>`COALESCE((
-  SELECT jsonb_agg(jsonb_build_object('size', ${productVariants.size}, 'available', ${productVariants.stock} > 0)
+  SELECT jsonb_agg(jsonb_build_object('size', ${productVariants.size}, 'available', ${productVariants.stock} > 0, 'stock', ${productVariants.stock})
                    ORDER BY ${productVariants.position})
   FROM ${productVariants} WHERE ${productVariants.productId} = ${products.id}
 ), '[]'::jsonb)`;
@@ -28,6 +28,8 @@ export const publicProductFields = {
 export const adminProductFields = {
   ...productFields,
   categoryId: products.categoryId,
+  archived: products.archived,
+  version: products.version,
   releaseId: releases.id,
   releaseStatus: releases.status,
   variants: sql<VariantInput[]>`COALESCE((

@@ -1,9 +1,10 @@
 import { ApiProperty, ApiPropertyOptional, ApiSchema, PartialType } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsInt, IsObject, IsString, IsUrl, IsUUID, Matches,
+  ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsString, IsUrl, IsUUID, Matches,
   Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
 } from 'class-validator';
+import { PageInfo, PageQuery } from '../pagination/pagination.dto';
 import { nullCharacterError, textWithoutNull, trimText } from '../validation/input';
 
 export const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -12,8 +13,6 @@ const productImageUrlOptions = {
   protocols: ['https'], require_protocol: true, disallow_auth: true, allow_protocol_relative_urls: false,
 };
 const skuPattern = /^[A-Z0-9][A-Z0-9._-]{0,63}$/;
-const parseDecimal = ({ value }: { value: unknown }) =>
-  typeof value === 'string' && /^[0-9]+$/.test(value) ? Number(value) : value;
 const upper = ({ value }: { value: unknown }) => typeof value === 'string' ? value.trim().toUpperCase() : value;
 const invalidSlug = { message: 'Укажите адрес товара строчными латинскими буквами, цифрами и одиночными дефисами.' };
 
@@ -145,6 +144,8 @@ export class PublicVariant {
   size!: string;
   @ApiProperty()
   available!: boolean;
+  @ApiProperty({ type: 'integer', minimum: 0, description: 'Текущий остаток размера в штуках' })
+  stock!: number;
 }
 
 export class PublicProduct extends ProductFields {
@@ -157,6 +158,11 @@ export class PublicProduct extends ProductFields {
 }
 
 export class AdminProduct extends ProductFields {
+  @ApiProperty()
+  archived!: boolean;
+  @ApiProperty({ type: 'integer' })
+  version!: number;
+
   @ApiProperty({ type: String, nullable: true, format: 'uuid' })
   categoryId!: string | null;
 
@@ -168,27 +174,52 @@ export class AdminProduct extends ProductFields {
   releaseStatus!: 'draft' | 'scheduled' | 'published' | null;
 }
 
-export class PageQuery {
-  @ApiPropertyOptional({
-    type: 'integer', default: 1, minimum: 1, maximum: 10000, description: 'Номер страницы, целое число в десятичной записи',
-  })
-  @Transform(parseDecimal)
-  @IsInt({ message: 'Укажите номер страницы десятичным целым числом.' })
-  @Min(1, { message: 'Номер страницы должен быть не меньше $constraint1.' })
-  @Max(10000, { message: 'Номер страницы должен быть не больше $constraint1.' })
-  page = 1;
+export class AdminProductQuery extends PageQuery {
+  @ApiPropertyOptional({ enum: ['active', 'draft', 'archive'], default: 'active' })
+  @IsIn(['active', 'draft', 'archive'], { message: 'Укажите список активных или архивных товаров.' })
+  view: 'active' | 'draft' | 'archive' = 'active';
 
-  @ApiPropertyOptional({
-    type: 'integer', default: 24, minimum: 1, maximum: 100, description: 'Размер страницы, целое число в десятичной записи',
-  })
-  @Transform(parseDecimal)
-  @IsInt({ message: 'Укажите размер страницы десятичным целым числом.' })
-  @Min(1, { message: 'На странице должна быть хотя бы одна запись.' })
-  @Max(100, { message: 'На странице должно быть не более $constraint1 записей.' })
-  limit = 24;
+  @ApiPropertyOptional({ maxLength: 100, description: 'Поиск по названию, адресу и артикулу' })
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsString({ message: 'Введите строку поиска.' })
+  @Matches(textWithoutNull, nullCharacterError('Поиск'))
+  @MaxLength(100, { message: 'Введите до 100 символов.' })
+  search?: string;
+
+  @ApiPropertyOptional({ type: String, description: 'Для подбора товаров укажите new или UUID редактируемого выпуска' })
+  @ValidateIf((_object, value) => value !== undefined && value !== 'new')
+  @IsUUID('4', { message: 'Укажите new или идентификатор выпуска.' })
+  forRelease?: string;
+}
+
+@ApiSchema({ additionalProperties: false })
+export class UpdateProductInput extends ProductInput {
+  @ApiPropertyOptional({ type: 'integer', minimum: 1, description: 'Версия при открытии карточки для защиты от перезаписи' })
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsInt({ message: 'Укажите целую версию товара.' })
+  @Min(1, { message: 'Проверьте версию товара.' })
+  version?: number;
+}
+
+@ApiSchema({ additionalProperties: false })
+export class ArchiveProductInput {
+  @ApiProperty()
+  @IsBoolean({ message: 'Укажите, нужно ли отправить товар в архив.' })
+  archived!: boolean;
 }
 
 export class CatalogQuery extends PageQuery {
+  @ApiPropertyOptional({
+    type: [String], maxItems: 24, uniqueItems: true, description: 'До 24 ID товаров для проверки корзины. Принимаются через запятую или отдельными параметрами ids.',
+  })
+  @ValidateIf((_object, value) => value !== undefined)
+  @Transform(({ value }) => typeof value === 'string' ? value.split(',') : value)
+  @IsArray({ message: 'Передайте список товаров.' })
+  @ArrayMaxSize(24, { message: 'За один запрос можно проверить до 24 товаров.' })
+  @ArrayUnique({ message: 'Товары в запросе не должны повторяться.' })
+  @IsUUID('4', { each: true, message: 'Укажите корректные идентификаторы товаров.' })
+  ids?: string[];
+
   @ApiPropertyOptional({
     maxLength: 100, pattern: slugPattern.source, example: 'jeans', description: 'Адрес категории',
   })
@@ -196,11 +227,6 @@ export class CatalogQuery extends PageQuery {
   @MaxLength(100, { message: 'Адрес категории должен содержать не более $constraint1 символов.' })
   @Matches(slugPattern, { message: 'Укажите корректный адрес категории.' })
   category?: string;
-}
-
-class PageInfo {
-  @ApiProperty()
-  hasMore!: boolean;
 }
 
 export class PublicProductPage extends PageInfo {
@@ -219,8 +245,4 @@ export class SlugParam {
   @MaxLength(100, { message: 'Адрес товара должен содержать не более $constraint1 символов.' })
   @Matches(slugPattern, invalidSlug)
   slug!: string;
-}
-
-export function pageResult<T>(rows: T[], limit: number) {
-  return { items: rows.slice(0, limit), hasMore: rows.length > limit };
 }

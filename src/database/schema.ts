@@ -36,7 +36,7 @@ export const employeeInvitations = pgTable('employee_invitations', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   acceptedAt: timestamp('accepted_at', { withTimezone: true }),
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
-  createdBy: uuid('created_by').notNull().references(() => employees.id),
+  createdBy: uuid('created_by').references(() => employees.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   check('employee_invitations_email_check', sql`${table.email} = lower(${table.email})`),
@@ -76,7 +76,7 @@ export const adminLoginLimits = pgTable('admin_login_limits', {
 
 export const adminAudit = pgTable('admin_audit', {
   id: bigint({ mode: 'bigint' }).primaryKey().generatedAlwaysAsIdentity(),
-  employeeId: uuid('employee_id').references(() => employees.id),
+  employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
   event: text().notNull(),
   entityId: uuid('entity_id').notNull(),
   requestId: uuid('request_id').notNull(),
@@ -102,6 +102,8 @@ export const products = pgTable('products', {
   imageUrl: text('image_url'),
   imageUrls: text('image_urls').array().notNull().default(sql`'{}'::text[]`),
   priceKopecks: integer('price_kopecks').notNull(),
+  archived: boolean().notNull().default(false),
+  version: integer().notNull().default(1),
   categoryId: uuid('category_id').references(() => categories.id),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
@@ -155,7 +157,7 @@ export const releaseProducts = pgTable('release_products', {
 
 export const releasePublicationOutbox = pgTable('release_publication_outbox', {
   releaseId: uuid('release_id').primaryKey().references(() => releases.id),
-  employeeId: uuid('employee_id').notNull().references(() => employees.id),
+  employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
   runAt: timestamp('run_at', { withTimezone: true }).notNull(),
   processedAt: timestamp('processed_at', { withTimezone: true }),
 }, (table) => [

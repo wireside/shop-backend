@@ -64,6 +64,12 @@ test('categories filter published products before pagination and do not change r
     title: 'Первая партия', productIds: [tee.id, old.id, wide.id, loose.id],
   });
   assert.equal(release.status, 201);
+  assert.equal((await admin('GET', '/products?forRelease=new')).data.total, 0);
+  const picker = (await admin('GET', '/products?limit=2&forRelease=' + release.data.id)).data;
+  assert.deepEqual([picker.total, picker.totalPages, picker.items.length], [4, 2, 2]);
+  assert.equal((await admin('GET', '/products?forRelease=bad')).status, 400);
+  assert.equal((await admin('GET', '/releases?limit=1')).data.total, 1);
+  assert.equal((await admin('GET', '/products?search=wide')).data.total, 1);
   assert.deepEqual((await publicProducts('?category=jeans')).data.items, []);
   const deadline = new Date(Date.now() + 60_000).toISOString();
   assert.equal((await admin('PUT', `/releases/${release.data.id}/schedule`, { scheduledAt: deadline })).status, 200);
@@ -79,8 +85,12 @@ test('categories filter published products before pagination and do not change r
   assert.deepEqual((await publicProducts()).data.items.map(({ slug }) => slug), ['tee', 'uncategorized', 'wide', 'loose']);
   const first = (await publicProducts('?category=jeans&limit=1')).data;
   const second = (await publicProducts('?category=jeans&limit=1&page=2')).data;
+  assert.deepEqual([first.page, first.limit, first.total, first.totalPages, second.page], [1, 1, 2, 2, 2]);
+  assert.equal('rowCount' in first.items[0], false);
+  const beyond = (await publicProducts('?category=jeans&limit=1&page=3')).data;
+  assert.deepEqual(beyond, { items: [], hasMore: false, page: 3, limit: 1, total: 2, totalPages: 2 });
   assert.deepEqual([first.items[0].slug, first.hasMore, second.items[0].slug, second.hasMore], ['wide', true, 'loose', false]);
-  assert.deepEqual((await publicProducts('?category=unknown')).data, { items: [], hasMore: false });
+  assert.deepEqual((await publicProducts('?category=unknown')).data, { items: [], hasMore: false, total: 0, totalPages: 0, page: 1, limit: 24 });
   assert.deepEqual((await publicCategories()).data.map(({ slug }) => slug).sort(), ['jeans', 'tops']);
 
   const changed = await admin('PATCH', changePath, { categoryId: jeans.id });

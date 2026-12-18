@@ -1,12 +1,12 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import {
-  ApiBadRequestResponse, ApiConflictResponse, ApiCreatedResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam, ApiTags,
+  ApiBadRequestResponse, ApiConflictResponse, ApiCreatedResponse, ApiNoContentResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam, ApiTags,
 } from '@nestjs/swagger';
 import { CsrfHeader, CurrentActor, EmployeeOnly, RequireAccess } from '../admin-auth/admin.guards';
 import type { Actor } from '../database/audit';
 import { BadRequestResponse } from '../validation/bad-request.dto';
 import { uuidParamPipe } from '../validation/validation-exception';
-import { AdminProduct, AdminProductPage, PageQuery, ProductCategoryInput, ProductInput } from './catalog.dto';
+import { AdminProduct, AdminProductPage, AdminProductQuery, ArchiveProductInput, ProductCategoryInput, ProductInput, UpdateProductInput } from './catalog.dto';
 import { ProductsService } from './products.service';
 
 @ApiTags('Админка · товары')
@@ -19,9 +19,45 @@ export class AdminProductsController {
   @RequireAccess('manage_products', 'manage_releases')
   @ApiOperation({ summary: 'Список товаров, включая черновики и варианты с остатками' })
   @ApiOkResponse({ type: AdminProductPage })
-  @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректные параметры пагинации' })
-  list(@Query() page: PageQuery) {
+  @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректные параметры пагинации, фильтра или поиска' })
+  list(@Query() page: AdminProductQuery) {
     return this.products.list(page);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Карточка товара с размерами, остатками и версией' })
+  @ApiOkResponse({ type: AdminProduct })
+  @ApiNotFoundResponse({ description: 'Товар не найден' })
+  @ApiBadRequestResponse({ type: BadRequestResponse })
+  get(@Param('id', uuidParamPipe) id: string) {
+    return this.products.get(id);
+  }
+
+  @Patch(':id/archive')
+  @HttpCode(204)
+  @CsrfHeader()
+  @ApiOperation({
+    summary: 'Архивировать или восстановить товар',
+    description: 'Архив скрывает товар на витрине и в предпросмотре. Восстановление возвращает опубликованный товар на витрину. Из неопубликованного выпуска товар исключается, пустой выпуск снимается с расписания.',
+  })
+  @ApiNoContentResponse()
+  @ApiBadRequestResponse({ type: BadRequestResponse })
+  @ApiNotFoundResponse({ description: 'Товар не найден' })
+  @ApiConflictResponse({ description: 'Состав выпуска изменился' })
+  archive(@Param('id', uuidParamPipe) id: string, @Body() body: ArchiveProductInput, @CurrentActor() actor: Actor) {
+    return this.products.changeVisibility(id, body.archived ? 'archive' : 'restore', actor);
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  @CsrfHeader()
+  @ApiOperation({ summary: 'Удалить товар, его варианты и связь с выпуском', description: 'Пустой выпуск снимается с расписания.' })
+  @ApiNoContentResponse()
+  @ApiBadRequestResponse({ type: BadRequestResponse })
+  @ApiNotFoundResponse({ description: 'Товар не найден' })
+  @ApiConflictResponse({ description: 'Состав выпуска изменился' })
+  remove(@Param('id', uuidParamPipe) id: string, @CurrentActor() actor: Actor) {
+    return this.products.changeVisibility(id, 'delete', actor);
   }
 
   @Post()
@@ -37,12 +73,12 @@ export class AdminProductsController {
   @Patch(':id')
   @ApiParam({ name: 'id', schema: { type: 'string', format: 'uuid' } })
   @CsrfHeader()
-  @ApiOperation({ summary: 'Заменить данные товара и варианты до планирования выпуска' })
+  @ApiOperation({ summary: 'Изменить карточку и остатки, в том числе после публикации' })
   @ApiOkResponse({ type: AdminProduct })
   @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректные данные, неизвестная категория или дублирование размеров и артикулов' })
   @ApiNotFoundResponse({ description: 'Товар не найден' })
-  @ApiConflictResponse({ description: 'Товар уже запланирован или опубликован, либо есть конфликт данных' })
-  update(@Param('id', uuidParamPipe) id: string, @Body() input: ProductInput, @CurrentActor() actor: Actor) {
+  @ApiConflictResponse({ description: 'Товар в архиве, версия устарела или занят адрес либо артикул' })
+  update(@Param('id', uuidParamPipe) id: string, @Body() input: UpdateProductInput, @CurrentActor() actor: Actor) {
     return this.products.save(input, actor, id);
   }
 
@@ -53,6 +89,7 @@ export class AdminProductsController {
   @ApiOkResponse({ type: AdminProduct })
   @ApiBadRequestResponse({ type: BadRequestResponse, description: 'Некорректный идентификатор или неизвестная категория' })
   @ApiNotFoundResponse({ description: 'Товар не найден' })
+  @ApiConflictResponse({ description: 'Товар в архиве' })
   setCategory(@Param('id', uuidParamPipe) id: string, @Body() input: ProductCategoryInput, @CurrentActor() actor: Actor) {
     return this.products.setCategory(id, input.categoryId, actor);
   }

@@ -1,3 +1,4 @@
+import { PageInfo } from '../pagination/pagination.dto';
 import { ApiProperty, ApiPropertyOptional, ApiSchema, OmitType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsString, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
@@ -69,12 +70,9 @@ export class StaffMember extends Employee {
   active!: boolean;
 }
 
-export class StaffPage {
+export class StaffPage extends PageInfo {
   @ApiProperty({ type: [StaffMember] })
   items!: StaffMember[];
-
-  @ApiProperty()
-  hasMore!: boolean;
 }
 
 export class Invitation {
@@ -91,12 +89,9 @@ export class Invitation {
   expiresAt!: Date;
 }
 
-export class InvitationPage {
+export class InvitationPage extends PageInfo {
   @ApiProperty({ type: [Invitation] })
   items!: Invitation[];
-
-  @ApiProperty()
-  hasMore!: boolean;
 }
 
 export class CreatedInvitation extends Invitation {

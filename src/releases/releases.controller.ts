@@ -4,7 +4,7 @@ import {
   ApiOkResponse, ApiOperation, ApiParam, ApiTags,
 } from '@nestjs/swagger';
 import { CsrfHeader, CurrentActor, EmployeeOnly } from '../admin-auth/admin.guards';
-import { PageQuery } from '../catalog/catalog.dto';
+import { PageQuery } from '../pagination/pagination.dto';
 import type { Actor } from '../database/audit';
 import { BadRequestResponse } from '../validation/bad-request.dto';
 import { uuidParamPipe } from '../validation/validation-exception';

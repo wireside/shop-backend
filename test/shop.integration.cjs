@@ -71,7 +71,7 @@ test('employee session, complete publication, durable schedule and cache on Post
     'INSERT INTO employees (email, password_hash) VALUES ($1, $2) RETURNING id, email',
     [email, await hashPassword(password)],
   );
-  assert.equal((await runner(migration)).length, 6);
+  assert.equal((await runner(migration)).length, 7);
   assert.equal((await runner(migration)).length, 0);
   async function startApp() {
     const app = await createApp(true);
@@ -144,11 +144,11 @@ test('employee session, complete publication, durable schedule and cache on Post
   assert.equal((await read('/catalog/products/wide')).status, 404);
   assert.equal((await read('/catalog/products/loose')).status, 404);
   assert.deepEqual((await read('/catalog/products')).data.items, []);
-  const oldKey = `${databaseName}:catalog:v2:0:list:1`;
+  const oldKey = `${databaseName}:catalog:v4:0:list:1`;
   assert.ok(await redis.get(oldKey));
   assert.ok(await redis.ttl(oldKey) > 0);
   assert.deepEqual((await read('/catalog/categories')).data, []);
-  assert.equal(await redis.get(`${databaseName}:catalog:v2:0:categories`), '[]');
+  assert.equal(await redis.get(`${databaseName}:catalog:v4:0:categories`), '[]');
 
   const beforeOrAfter = async () => {
     const { data } = await read('/catalog/products');
@@ -164,11 +164,11 @@ test('employee session, complete publication, durable schedule and cache on Post
   assert.deepEqual((await read('/catalog/products')).data.items.map(({ slug }) => slug), ['wide', 'loose']);
   const card = await read('/catalog/products/wide');
   assert.equal(card.status, 200);
-  assert.deepEqual(card.data.variants, [{ size: 'W30', available: true }, { size: 'W32', available: false }]);
-  assert.ok(await redis.get(`${databaseName}:catalog:v2:1:product:wide`));
+  assert.deepEqual(card.data.variants, [{ size: 'W30', available: true, stock: 2 }, { size: 'W32', available: false, stock: 0 }]);
+  assert.ok(await redis.get(`${databaseName}:catalog:v4:1:product:wide`));
   assert.deepEqual((await request(secondOrigin, '/catalog/categories')).data, [category]);
-  assert.ok(await redis.get(`${databaseName}:catalog:v2:1:categories`));
-  assert.equal((await admin('PATCH', `/products/${wide.id}`, productBody('wide'))).status, 409);
+  assert.ok(await redis.get(`${databaseName}:catalog:v4:1:categories`));
+  assert.equal((await admin('PATCH', `/products/${wide.id}`, productBody('wide'))).status, 200);
 
   const stone = (await admin('POST', '/products', productBody('stone'))).data;
   const indigo = (await admin('POST', '/products', productBody('indigo'))).data;
@@ -178,7 +178,7 @@ test('employee session, complete publication, durable schedule and cache on Post
   assert.equal((await admin('PUT', schedulePath, { scheduledAt: future.toISOString().slice(0, -1) })).status, 400);
   assert.equal((await admin('PUT', schedulePath, { scheduledAt: new Date(0).toISOString() })).status, 400);
   assert.equal((await admin('PUT', schedulePath, { scheduledAt: moscowTimestamp(future) })).data.scheduledAt, future.toISOString());
-  assert.equal((await admin('PATCH', `/products/${stone.id}`, productBody('stone'))).status, 409);
+  assert.equal((await admin('PATCH', `/products/${stone.id}`, productBody('stone'))).status, 200);
   assert.equal((await admin('DELETE', schedulePath)).data.status, 'draft');
   assert.equal((await pool.query('SELECT FROM release_publication_outbox WHERE release_id=$1', [scheduled.id])).rowCount, 0);
 
@@ -221,12 +221,12 @@ test('employee session, complete publication, durable schedule and cache on Post
     { entity_id: release.id, details: { source: 'admin' } },
     { entity_id: scheduled.id, details: { source: 'worker' } },
   ]);
-  assert.equal((await pool.query('SELECT revision FROM catalog_revision')).rows[0].revision, '2');
+  assert.equal((await pool.query('SELECT revision FROM catalog_revision')).rows[0].revision, '3');
   assert.deepEqual((await read('/catalog/categories')).data, [category]);
   assert.equal((await admin('PATCH', `/products/${wide.id}/category`, { categoryId: null })).status, 200);
   assert.deepEqual((await request(secondOrigin, '/catalog/categories')).data, []);
   assert.equal((await request(secondOrigin, '/catalog/products/wide')).status, 200);
-  assert.equal((await pool.query('SELECT revision FROM catalog_revision')).rows[0].revision, '3');
+  assert.equal((await pool.query('SELECT revision FROM catalog_revision')).rows[0].revision, '4');
 
   const originalRedisPort = process.env.REDIS_PORT;
   process.env.REDIS_PORT = '1';
